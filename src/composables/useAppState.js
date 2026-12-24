@@ -1,0 +1,970 @@
+import { reactive, computed, ref, watch } from 'vue'
+import { loadState, saveState, clearState, createDefaultState, createDefaultProgressForDay } from '../utils/storage.js'
+import { getDateKey, getEffectiveNow, isQuietWindow, isQuietWarningWindow } from '../utils/timeEngine.js'
+import { PROFILES } from '../data/seedSchedule.js'
+import {
+  isSupabaseConfigured,
+  configuredFamilyId,
+  getParentSessionToken,
+  setParentSessionToken,
+} from '../services/supabaseClient.js'
+import {
+  fetchFamilySnapshot,
+  pushBufferState,
+  pushTaskCompletion,
+  seedDefaultScheduleToDb,
+  insertProgramBlock,
+  updateProgramBlock,
+  deleteProgramBlock,
+  replaceScheduleFromAi,
+  subscribeFamilyRealtime,
+  pushEndOfDayEntry,
+  pushRotaBagliStatus,
+  pushDailyException,
+} from '../services/syncService.js'
+import { pairWithRotaCode, revokeRotaBridge, syncEndOfDayToRota } from '../services/rotaBridgeService.js'
+import { dbRowToUiBlock, jsDayToGunNo, gunNoToJsDay } from '../utils/scheduleMapper.js'
+import { computeTrafficLightDay } from '../utils/disciplineEngine.js'
+import {
+  applyCourseCancelledDay,
+  applyLightDayScaling,
+  computeSundayThreeLineSummary,
+} from '../utils/flexibilityEngine.js'
+import {
+  loadOfflineQueue,
+  enqueueOfflineAction,
+  flushOfflineQueue,
+} from '../utils/offlineQueue.js'
+import { getDefaultBedtime } from '../utils/morningSleepEngine.js'
+
+const state = reactive(loadState())
+const nowRef = ref(getEffectiveNow(state.simulation))
+const syncStatus = ref(isSupabaseConfigured ? 'connecting' : 'offline')
+const lastSyncError = ref('')
+const lastSyncAt = ref(null)
+const parentVerified = ref(Boolean(getParentSessionToken()))
+const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
+const pendingQueueCount = ref(loadOfflineQueue().length)
+let tickerId = null
+let heartbeatId = null
+let unsubscribeRealtime = null
+let realtimeStarted = false
+
+/**
+ * 60 saniyelik Realtime Heartbeat:
+ * Gece boyunca açık kalan cihazlarda (ör. iPad / iOS 15.8) Wi-Fi kopması sonrası
+ * bağlantıyı kontrol eder, gerekirse sessizce aile_durum ve kuyruğu yeniler.
+ */
+function startHeartbeat() {
+  if (heartbeatId) return
+  heartbeatId = setInterval(async () => {
+    if (!isSupabaseConfigured || !configuredFamilyId) return
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      isOnline.value = false
+      return
+    }
+    isOnline.value = true
+    await silentFlushQueue()
+    try {
+      const snapshot = await fetchFamilySnapshot(configuredFamilyId, getDateKey(nowRef.value))
+      if (snapshot?.aileDurum) {
+        const tampon = Number(snapshot.aileDurum.tampon_dk || 0)
+        state.bufferEnabled = tampon > 0
+        if (tampon > 0) state.bufferMinutes = tampon
+        if (snapshot.aileDurum.donem_modu) {
+          state.donemModu = snapshot.aileDurum.donem_modu
+        }
+        syncStatus.value = 'live'
+        lastSyncAt.value = new Date().toISOString()
+      }
+    } catch {
+      // Gece sessizce tekrar dener
+    }
+  }, 60_000)
+}
+
+startHeartbeat()
+
+async function processOfflineQueueItem(item) {
+  if (!isSupabaseConfigured) return true
+  if (item.type === 'task_completion') {
+    await pushTaskCompletion(item.payload)
+    return true
+  }
+  if (item.type === 'daily_exception') {
+    await pushDailyException(item.payload.profilId, item.payload.dateKey, item.payload.exception)
+    return true
+  }
+  if (item.type === 'buffer_state') {
+    await pushBufferState(item.payload.aileId, item.payload.tamponDk, item.payload.dateKey)
+    return true
+  }
+  return true
+}
+
+async function silentFlushQueue() {
+  if (!isOnline.value || !isSupabaseConfigured) {
+    pendingQueueCount.value = loadOfflineQueue().length
+    return
+  }
+  const res = await flushOfflineQueue(processOfflineQueueItem)
+  pendingQueueCount.value = res.remainingCount
+  if (res.flushedCount > 0) {
+    lastSyncAt.value = new Date().toISOString()
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    isOnline.value = true
+    silentFlushQueue()
+  })
+  window.addEventListener('offline', () => {
+    isOnline.value = false
+  })
+}
+
+function startClock() {
+  if (tickerId) return
+  tickerId = setInterval(() => {
+    nowRef.value = getEffectiveNow(state.simulation)
+  }, 1000)
+}
+
+startClock()
+
+// Tüm state değişikliklerini localStorage'a otomatik kaydet
+watch(
+  state,
+  (val) => {
+    saveState(val)
+  },
+  { deep: true }
+)
+
+function mapProfileRowToKey(row) {
+  return row.mod === 'ilkokul' || Number(row.sinif) <= 4 ? 'grade3' : 'grade7'
+}
+
+function applyProgramRowsToLocal(rows, profileIdToKey) {
+  const grouped = { grade7: {}, grade3: {} }
+  for (const row of rows || []) {
+    const key = profileIdToKey[row.profil_id]
+    if (!key) continue
+    const jsDay = gunNoToJsDay(row.gun_no)
+    if (!grouped[key][jsDay]) grouped[key][jsDay] = []
+    grouped[key][jsDay].push(dbRowToUiBlock(row))
+  }
+  ;['grade7', 'grade3'].forEach((k) => {
+    if (Object.keys(grouped[k]).length > 0) {
+      state.customSchedules[k] = grouped[k]
+    }
+  })
+}
+
+async function initSupabaseSync() {
+  if (!isSupabaseConfigured || !configuredFamilyId || realtimeStarted) return
+  realtimeStarted = true
+  syncStatus.value = 'connecting'
+
+  try {
+    const snapshot = await fetchFamilySnapshot(configuredFamilyId, getDateKey(nowRef.value))
+    if (snapshot) {
+      const idToKey = {}
+      snapshot.profiller.forEach((p) => {
+        const key = mapProfileRowToKey(p)
+        state.dbProfileIds[key] = p.id
+        idToKey[p.id] = key
+        if (key === 'grade7') state.rewards.grade7.xp = Number(p.xp || 0)
+        if (key === 'grade3') state.rewards.grade3.stars = Number(p.yildiz || 0)
+      })
+
+      if (snapshot.aileDurum) {
+        const tampon = Number(snapshot.aileDurum.tampon_dk || 0)
+        state.bufferEnabled = tampon > 0
+        if (tampon > 0) state.bufferMinutes = tampon
+      }
+
+      if (snapshot.programBloklari?.length > 0) {
+        applyProgramRowsToLocal(snapshot.programBloklari, idToKey)
+      }
+
+      const today = getDateKey(nowRef.value)
+      snapshot.gunlukGorevler?.forEach((g) => {
+        const key = idToKey[g.profil_id]
+        if (!key) return
+        const logKey = `${key}:${today}`
+        if (!state.dailyLogs[logKey]) state.dailyLogs[logKey] = createDefaultProgressForDay()
+        const list = state.dailyLogs[logKey].completedBlockIds
+        const idx = list.indexOf(g.blok_id)
+        if (g.tamamlandi && idx === -1) list.push(g.blok_id)
+        if (!g.tamamlandi && idx !== -1) list.splice(idx, 1)
+      })
+
+      lastSyncAt.value = new Date().toISOString()
+    }
+    syncStatus.value = 'live'
+  } catch (err) {
+    lastSyncError.value = err?.message || 'Supabase verisi alınamadı.'
+    syncStatus.value = 'error'
+  }
+
+  unsubscribeRealtime = subscribeFamilyRealtime(configuredFamilyId, {
+    onStatusChange(status) {
+      if (status === 'SUBSCRIBED') syncStatus.value = 'live'
+    },
+    onAileDurum(payload) {
+      const row = payload?.new
+      if (!row) return
+      const tampon = Number(row.tampon_dk || 0)
+      state.bufferEnabled = tampon > 0
+      if (tampon > 0) state.bufferMinutes = tampon
+      lastSyncAt.value = new Date().toISOString()
+    },
+    onProfil(payload) {
+      const row = payload?.new
+      if (!row) return
+      const key = mapProfileRowToKey(row)
+      if (key === 'grade7') state.rewards.grade7.xp = Number(row.xp || 0)
+      if (key === 'grade3') state.rewards.grade3.stars = Number(row.yildiz || 0)
+      lastSyncAt.value = new Date().toISOString()
+    },
+    onGunlukGorev(payload) {
+      const row = payload?.new
+      if (!row) return
+      const key = Object.entries(state.dbProfileIds).find(([, id]) => id === row.profil_id)?.[0]
+      if (!key) return
+      const logKey = `${key}:${row.tarih || getDateKey(nowRef.value)}`
+      if (!state.dailyLogs[logKey]) state.dailyLogs[logKey] = createDefaultProgressForDay()
+      const list = state.dailyLogs[logKey].completedBlockIds
+      const idx = list.indexOf(row.blok_id)
+      if (row.tamamlandi && idx === -1) list.push(row.blok_id)
+      if (!row.tamamlandi && idx !== -1) list.splice(idx, 1)
+      lastSyncAt.value = new Date().toISOString()
+    },
+    async onProgramBlok() {
+      try {
+        const snapshot = await fetchFamilySnapshot(configuredFamilyId, getDateKey(nowRef.value))
+        if (!snapshot) return
+        const idToKey = {}
+        snapshot.profiller.forEach((p) => {
+          idToKey[p.id] = mapProfileRowToKey(p)
+        })
+        applyProgramRowsToLocal(snapshot.programBloklari, idToKey)
+        lastSyncAt.value = new Date().toISOString()
+      } catch {
+        // ignore transient refresh errors
+      }
+    },
+  })
+}
+
+initSupabaseSync()
+
+export function useAppState() {
+  const effectiveNow = computed(() => nowRef.value)
+  const dayIndex = computed(() => effectiveNow.value.getDay())
+  const nowMinutes = computed(
+    () => effectiveNow.value.getHours() * 60 + effectiveNow.value.getMinutes()
+  )
+  const nowSeconds = computed(() => effectiveNow.value.getSeconds())
+  const formattedClock = computed(() => {
+    const h = String(effectiveNow.value.getHours()).padStart(2, '0')
+    const m = String(effectiveNow.value.getMinutes()).padStart(2, '0')
+    const s = String(effectiveNow.value.getSeconds()).padStart(2, '0')
+    return `${h}:${m}:${s}`
+  })
+  const formattedHHMM = computed(() => formattedClock.value.slice(0, 5))
+  const todayKey = computed(() => getDateKey(effectiveNow.value))
+
+  const quietModeActive = computed(() => isQuietWindow(nowMinutes.value))
+  const quietWarningActive = computed(() => isQuietWarningWindow(nowMinutes.value))
+
+  function setRole(role) {
+    state.role = role
+  }
+
+  function setParentVerified(flag, token = null) {
+    parentVerified.value = Boolean(flag)
+    setParentSessionToken(flag ? token : null)
+  }
+
+  function toggleSound() {
+    state.soundEnabled = !state.soundEnabled
+  }
+
+  async function toggleBuffer() {
+    state.bufferEnabled = !state.bufferEnabled
+    if (state.bufferEnabled) {
+      ensureDayLog('grade7').bufferUsed = true
+      ensureDayLog('grade3').bufferUsed = true
+    }
+    if (isSupabaseConfigured && configuredFamilyId) {
+      try {
+        await pushBufferState(
+          configuredFamilyId,
+          state.bufferEnabled ? state.bufferMinutes : 0,
+          todayKey.value
+        )
+        lastSyncAt.value = new Date().toISOString()
+      } catch (err) {
+        lastSyncError.value = err?.message || 'Tampon Supabase’e yazılamadı.'
+      }
+    }
+  }
+
+  function setSimulation(patch) {
+    Object.assign(state.simulation, patch)
+    nowRef.value = getEffectiveNow(state.simulation)
+  }
+
+  function getLogKey(profileId, dateKey = todayKey.value) {
+    return `${profileId}:${dateKey}`
+  }
+
+  function ensureDayLog(profileId, dateKey = todayKey.value) {
+    const key = getLogKey(profileId, dateKey)
+    if (!state.dailyLogs[key]) {
+      state.dailyLogs[key] = createDefaultProgressForDay()
+    }
+    return state.dailyLogs[key]
+  }
+
+  function getDayLog(profileId, dateKey = todayKey.value) {
+    const key = getLogKey(profileId, dateKey)
+    return state.dailyLogs[key] || createDefaultProgressForDay()
+  }
+
+  /**
+   * Bir profil ve gün için aktif blok listesini döndürür.
+   * Önce Supabase / yerel düzenlenmiş (customSchedules) veriye, yoksa Faz 1 seed verisine bakar.
+   */
+  function getDayBlocks(profileId, jsDay = dayIndex.value) {
+    const custom = state.customSchedules?.[profileId]?.[jsDay]
+    if (Array.isArray(custom) && custom.length > 0) {
+      return custom
+    }
+    return PROFILES[profileId]?.schedule?.[jsDay]?.blocks || []
+  }
+
+  function getDailyException(profileId, dateKey = todayKey.value) {
+    return state.dailyExceptions?.[`${profileId}:${dateKey}`] || { kursIptal: false, hafifGun: false }
+  }
+
+  function getDayScheduleMeta(profileId, jsDay = dayIndex.value, dateKey = todayKey.value) {
+    const seedDay = PROFILES[profileId]?.schedule?.[jsDay] || { minQuestions: 0, note: '', blocks: [] }
+    const rawBlocks = getDayBlocks(profileId, jsDay)
+    const customSum = rawBlocks.reduce((s, b) => s + Number(b.targetQuestions || 0), 0)
+    const baseMin = customSum > 0 ? customSum : seedDay.minQuestions
+
+    // Sadece ilgili güne özel istisnaları uygula (şablonu bozmaz!)
+    const ex = jsDay === dayIndex.value ? getDailyException(profileId, dateKey) : { kursIptal: false, hafifGun: false }
+    const afterCancel = applyCourseCancelledDay(rawBlocks, ex.kursIptal)
+    const scaled = applyLightDayScaling(afterCancel, baseMin, ex.hafifGun)
+
+    return {
+      minQuestions: scaled.minQuestions,
+      note: seedDay.note,
+      blocks: scaled.blocks,
+      isCustom: Boolean(state.customSchedules?.[profileId]?.[jsDay]?.length),
+      kursIptal: Boolean(ex.kursIptal),
+      hafifGun: Boolean(ex.hafifGun),
+    }
+  }
+
+  async function setDailyException(profileId, patch, dateKey = todayKey.value) {
+    const key = `${profileId}:${dateKey}`
+    const next = { ...getDailyException(profileId, dateKey), ...patch }
+    state.dailyExceptions[key] = next
+
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      if (!isOnline.value) {
+        enqueueOfflineAction({
+          type: 'daily_exception',
+          payload: { profilId: dbProfilId, dateKey, exception: next },
+        })
+        pendingQueueCount.value = loadOfflineQueue().length
+        return next
+      }
+      try {
+        await pushDailyException(dbProfilId, dateKey, next)
+        lastSyncAt.value = new Date().toISOString()
+      } catch {
+        enqueueOfflineAction({
+          type: 'daily_exception',
+          payload: { profilId: dbProfilId, dateKey, exception: next },
+        })
+        pendingQueueCount.value = loadOfflineQueue().length
+      }
+    }
+    return next
+  }
+
+  function toggleCourseCancelled(profileId, dateKey = todayKey.value) {
+    const ex = getDailyException(profileId, dateKey)
+    return setDailyException(profileId, { kursIptal: !ex.kursIptal }, dateKey)
+  }
+
+  function toggleLightDay(profileId, dateKey = todayKey.value) {
+    const ex = getDailyException(profileId, dateKey)
+    return setDailyException(profileId, { hafifGun: !ex.hafifGun }, dateKey)
+  }
+
+  async function toggleBlockComplete(profileId, block) {
+    const log = ensureDayLog(profileId)
+    const idx = log.completedBlockIds.indexOf(block.id)
+    const rewardDelta = profileId === 'grade7' ? (block.xp || 20) : (block.stars || 2)
+    let completed = false
+
+    if (idx === -1) {
+      completed = true
+      log.completedBlockIds.push(block.id)
+      if (profileId === 'grade7') state.rewards.grade7.xp += rewardDelta
+      else state.rewards.grade3.stars += rewardDelta
+      if (block.category === 'rota') log.rotaDone = true
+    } else {
+      completed = false
+      log.completedBlockIds.splice(idx, 1)
+      if (profileId === 'grade7') {
+        state.rewards.grade7.xp = Math.max(0, state.rewards.grade7.xp - rewardDelta)
+      } else {
+        state.rewards.grade3.stars = Math.max(0, state.rewards.grade3.stars - rewardDelta)
+      }
+      if (block.category === 'rota') log.rotaDone = false
+    }
+
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId && typeof block.id === 'string' && block.id.includes('-') && block.id.length > 20) {
+      const payload = {
+        profilId: dbProfilId,
+        blokId: block.id,
+        tamamlandi: completed,
+        xpKazanim: rewardDelta,
+        tarih: todayKey.value,
+        profileMod: profileId === 'grade3' ? 'ilkokul' : 'lgs',
+        newRewardTotal: profileId === 'grade7' ? state.rewards.grade7.xp : state.rewards.grade3.stars,
+      }
+      if (!isOnline.value) {
+        enqueueOfflineAction({ type: 'task_completion', payload })
+        pendingQueueCount.value = loadOfflineQueue().length
+      } else {
+        try {
+          await pushTaskCompletion(payload)
+          lastSyncAt.value = new Date().toISOString()
+        } catch (err) {
+          enqueueOfflineAction({ type: 'task_completion', payload })
+          pendingQueueCount.value = loadOfflineQueue().length
+          lastSyncError.value = err?.message || 'Çevrimdışı kuyruğa alındı.'
+        }
+      }
+    }
+
+    return { completed, rewardDelta }
+  }
+
+  /**
+   * Program Editörü: Hazır Faz 1 şablonunu tek tıkla sıfırla / DB'ye yükle.
+   */
+  async function loadSeedTemplate(profileId) {
+    state.customSchedules[profileId] = {}
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      const inserted = await seedDefaultScheduleToDb(profileId, dbProfilId)
+      const idToKey = { [dbProfilId]: profileId }
+      applyProgramRowsToLocal(inserted, idToKey)
+      lastSyncAt.value = new Date().toISOString()
+    }
+  }
+
+  /**
+   * Program Editörü: Belirli bir güne manuel blok ekle.
+   */
+  async function addScheduleBlock(profileId, jsDay, newBlock) {
+    const current = [...getDayBlocks(profileId, jsDay)]
+    const localBlock = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      start: newBlock.start,
+      end: newBlock.end,
+      title: newBlock.title,
+      category: newBlock.category || 'questions',
+      isQuiet: newBlock.category === 'quiet' || (newBlock.start === '20:00' && newBlock.end === '20:30'),
+      targetQuestions: Number(newBlock.targetQuestions || 0),
+      xp: Number(newBlock.targetQuestions || 0) > 0 ? Number(newBlock.targetQuestions) : 20,
+      stars: 2,
+      detail: newBlock.detail || (Number(newBlock.targetQuestions || 0) > 0 ? `Hedef: ${newBlock.targetQuestions} soru` : 'Program bloğu'),
+    }
+
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      const inserted = await insertProgramBlock({
+        profil_id: dbProfilId,
+        gun_no: jsDayToGunNo(jsDay),
+        baslangic: localBlock.start,
+        bitis: localBlock.end,
+        tur: localBlock.category,
+        baslik: localBlock.title,
+        soru_hedefi: localBlock.targetQuestions,
+        sira: current.length,
+      })
+      localBlock.id = inserted.id
+      lastSyncAt.value = new Date().toISOString()
+    }
+
+    current.push(localBlock)
+    current.sort((a, b) => a.start.localeCompare(b.start))
+    state.customSchedules[profileId][jsDay] = current
+  }
+
+  async function editScheduleBlock(profileId, jsDay, blockId, patch) {
+    const current = [...getDayBlocks(profileId, jsDay)]
+    const idx = current.findIndex((b) => b.id === blockId)
+    if (idx === -1) return
+    const updated = {
+      ...current[idx],
+      ...patch,
+      isQuiet: (patch.category ?? current[idx].category) === 'quiet' ||
+        ((patch.start ?? current[idx].start) === '20:00' && (patch.end ?? current[idx].end) === '20:30'),
+      targetQuestions: Number(patch.targetQuestions ?? current[idx].targetQuestions ?? 0),
+    }
+
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId && blockId.length > 20) {
+      await updateProgramBlock(blockId, {
+        baslangic: updated.start,
+        bitis: updated.end,
+        tur: updated.category,
+        baslik: updated.title,
+        soru_hedefi: updated.targetQuestions,
+      })
+      lastSyncAt.value = new Date().toISOString()
+    }
+
+    current[idx] = updated
+    current.sort((a, b) => a.start.localeCompare(b.start))
+    state.customSchedules[profileId][jsDay] = current
+  }
+
+  async function removeScheduleBlock(profileId, jsDay, blockId) {
+    const current = getDayBlocks(profileId, jsDay).filter((b) => b.id !== blockId)
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId && blockId.length > 20) {
+      await deleteProgramBlock(blockId)
+      lastSyncAt.value = new Date().toISOString()
+    }
+    state.customSchedules[profileId][jsDay] = current
+  }
+
+  /**
+   * YZ JSON önerisini tek tıkla aktif programa (ve bağlıysa Supabase program_bloklari tablosuna) aktarır.
+   */
+  async function importAiScheduleBlocks(profileId, aiBlocks) {
+    const grouped = {}
+    aiBlocks.forEach((b) => {
+      const jsDay = gunNoToJsDay(b.gun_no)
+      if (!grouped[jsDay]) grouped[jsDay] = []
+      grouped[jsDay].push(
+        dbRowToUiBlock({
+          ...b,
+          id: `ai-${Date.now()}-${b.gun_no}-${grouped[jsDay].length}`,
+        })
+      )
+    })
+
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      const targetGunNos = [...new Set(aiBlocks.map((b) => b.gun_no))]
+      const inserted = await replaceScheduleFromAi(dbProfilId, aiBlocks, targetGunNos)
+      const byDay = { ...state.customSchedules[profileId] }
+      targetGunNos.forEach((g) => {
+        byDay[gunNoToJsDay(g)] = []
+      })
+      inserted.forEach((row) => {
+        const jsDay = gunNoToJsDay(row.gun_no)
+        if (!byDay[jsDay]) byDay[jsDay] = []
+        byDay[jsDay].push(dbRowToUiBlock(row))
+      })
+      state.customSchedules[profileId] = byDay
+      lastSyncAt.value = new Date().toISOString()
+      return
+    }
+
+    state.customSchedules[profileId] = {
+      ...state.customSchedules[profileId],
+      ...grouped,
+    }
+  }
+
+  function getEndOfDayEntry(profileId, dateKey = todayKey.value) {
+    return state.endOfDayEntries?.[`${profileId}:${dateKey}`] || null
+  }
+
+  async function saveEndOfDayEntry(profileId, entry, summary) {
+    const key = `${profileId}:${todayKey.value}`
+    const bridge = state.rotaBridge?.[profileId] || { rotaBagli: false, bridgeToken: null }
+
+    const rotaResult = await syncEndOfDayToRota({
+      rotaBagli: bridge.rotaBagli,
+      bridgeToken: bridge.bridgeToken,
+      entry,
+      profileId,
+    })
+
+    const saved = {
+      ...entry,
+      tarih: todayKey.value,
+      toplam_cozulen: summary.toplam_cozulen,
+      toplam_dogru: summary.toplam_dogru,
+      toplam_yanlis: summary.toplam_yanlis,
+      toplam_net: summary.toplam_net,
+      rota_aktarildi: Boolean(rotaResult?.ok && !rotaResult?.skipped),
+      rota_aktarim_at: rotaResult?.syncedAt || null,
+    }
+
+    state.endOfDayEntries[key] = saved
+
+    // Günlük soru ve kitap sayısını otomatik güncelle
+    const log = ensureDayLog(profileId)
+    if (summary.toplam_cozulen > 0) log.questionsSolved = summary.toplam_cozulen
+    if (Number(entry.kitap_sayfa) > 0) log.readingPages = Number(entry.kitap_sayfa)
+    log.rotaDone = true
+
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      try {
+        await pushEndOfDayEntry(dbProfilId, saved, summary, todayKey.value)
+        lastSyncAt.value = new Date().toISOString()
+      } catch (err) {
+        lastSyncError.value = err?.message || 'Gün sonu kaydı Supabase’e yazılamadı.'
+      }
+    }
+
+    return { saved, rotaResult }
+  }
+
+  async function connectRotaBridge(profileId, sixDigitCode) {
+    const res = await pairWithRotaCode(profileId, sixDigitCode)
+    if (!res.ok) return res
+
+    state.rotaBridge[profileId] = {
+      rotaBagli: true,
+      bridgeToken: res.bridgeToken,
+      pairedAt: new Date().toISOString(),
+    }
+
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      await pushRotaBagliStatus(dbProfilId, true).catch(() => {})
+    }
+    return res
+  }
+
+  async function disconnectRotaBridge(profileId) {
+    const current = state.rotaBridge[profileId]
+    await revokeRotaBridge(current?.bridgeToken)
+    state.rotaBridge[profileId] = {
+      rotaBagli: false,
+      bridgeToken: null,
+      pairedAt: null,
+    }
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      await pushRotaBagliStatus(dbProfilId, false).catch(() => {})
+    }
+    return { ok: true }
+  }
+
+  function addQuestions(profileId, delta) {
+    const log = ensureDayLog(profileId)
+    log.questionsSolved = Math.max(0, (log.questionsSolved || 0) + delta)
+  }
+
+  function incrementMetric(profileId, metric, delta = 1) {
+    const log = ensureDayLog(profileId)
+    log[metric] = Math.max(0, (log[metric] || 0) + delta)
+  }
+
+  function toggleRota(profileId) {
+    const log = ensureDayLog(profileId)
+    log.rotaDone = !log.rotaDone
+  }
+
+  function addReward(profileId, amount) {
+    if (profileId === 'grade7') {
+      state.rewards.grade7.xp = Math.max(0, state.rewards.grade7.xp + amount)
+    } else {
+      state.rewards.grade3.stars = Math.max(0, state.rewards.grade3.stars + amount)
+    }
+  }
+
+  /**
+   * "Masadayım / Başladım" eşiği:
+   * Küçük bir başlangıç puanı (+5 XP / +1 Yıldız) verir ve canlı durumu "Çalışıyor" yapar.
+   */
+  function markAtDesk(profileId, block) {
+    const log = ensureDayLog(profileId)
+    if (!Array.isArray(log.startedBlockIds)) log.startedBlockIds = []
+    let awarded = 0
+    if (!log.startedBlockIds.includes(block.id)) {
+      log.startedBlockIds.push(block.id)
+      awarded = profileId === 'grade7' ? 5 : 1
+      addReward(profileId, awarded)
+    }
+    state.liveStatus[profileId] = {
+      ...state.liveStatus[profileId],
+      working: true,
+      startedAt: new Date().toISOString(),
+    }
+    return { awarded }
+  }
+
+  /**
+   * 3 saniyelik yaşa özel mikro kontrol kaydı:
+   * - grade3: deskCheckDoneIds ("Masada sadece 1 defter, 1 kalem, 1 silgi mi var?")
+   * - grade7: scratchpadCheckDoneIds ("Çözüm işlemlerini kağıda yazdın mı?")
+   */
+  function recordMicroCheck(profileId, blockId, checkType) {
+    const log = ensureDayLog(profileId)
+    const key = checkType === 'desk' ? 'deskCheckDoneIds' : 'scratchpadCheckDoneIds'
+    if (!Array.isArray(log[key])) log[key] = []
+    if (!log[key].includes(blockId)) {
+      log[key].push(blockId)
+    }
+  }
+
+  /**
+   * Ebeveyn PIN onayı ile geçmiş / kilitli bloğu açıp tamamla (Trafik ışığı: Sarı).
+   */
+  async function approvePastBlockAsParent(profileId, block) {
+    const log = ensureDayLog(profileId)
+    if (!Array.isArray(log.parentApprovedBlockIds)) log.parentApprovedBlockIds = []
+    if (!log.parentApprovedBlockIds.includes(block.id)) {
+      log.parentApprovedBlockIds.push(block.id)
+    }
+    if (!log.completedBlockIds.includes(block.id)) {
+      await toggleBlockComplete(profileId, block)
+    }
+  }
+
+  /**
+   * Haftalık 1 Mazeret Kalkanı (ebeveyn onayıyla seriyi kurtarır, Trafik ışığı: Mavi).
+   */
+  function applyExcuseShield(profileId, dateKey = todayKey.value) {
+    if (state.excuseShields[profileId]?.usedThisWeek) {
+      return { ok: false, error: 'Bu haftaki mazeret kalkanı zaten kullanıldı.' }
+    }
+    const log = ensureDayLog(profileId, dateKey)
+    log.excuseShieldUsed = true
+    state.excuseShields[profileId] = {
+      usedThisWeek: true,
+      lastUsedDate: dateKey,
+    }
+    return { ok: true }
+  }
+
+  /**
+   * Sessiz "Takıldım / Kontrol Bekliyorum" düğmesi (ebeveyn paneline sessiz bildirim).
+   */
+  function sendQuietHelpRequest(profileId, note = 'Yardım / kontrol bekliyorum') {
+    state.liveStatus[profileId] = {
+      ...state.liveStatus[profileId],
+      helpRequested: true,
+      helpNote: note,
+      helpAt: new Date().toISOString(),
+    }
+  }
+
+  function acknowledgeHelpRequest(profileId) {
+    state.liveStatus[profileId] = {
+      ...state.liveStatus[profileId],
+      helpRequested: false,
+      helpNote: '',
+      helpAt: null,
+    }
+  }
+
+  function updateFamilyGoalReward(patch) {
+    Object.assign(state.familyGoal, patch)
+  }
+
+  /**
+   * Ebeveyn paneli için son 7 günün trafik ışığı özeti (🟢/🟡/🔴/🛡️).
+   */
+  function getTrafficLightHistory(profileId, days = 7) {
+    const out = []
+    const base = new Date(effectiveNow.value)
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(base)
+      d.setDate(base.getDate() - i)
+      const dateKey = getDateKey(d)
+      const jsDay = d.getDay()
+      const log = state.dailyLogs[`${profileId}:${dateKey}`]
+      const ex = state.dailyExceptions?.[`${profileId}:${dateKey}`]
+      const totalCount = getDayBlocks(profileId, jsDay).length
+      const info = computeTrafficLightDay({
+        completedCount: log?.completedBlockIds?.length || 0,
+        totalCount,
+        bufferUsed: Boolean(log?.bufferUsed),
+        parentApprovedCount: log?.parentApprovedBlockIds?.length || 0,
+        excuseShieldUsed: Boolean(log?.excuseShieldUsed),
+        lightDay: Boolean(ex?.hafifGun),
+      })
+      out.push({
+        dateKey,
+        dayIndex: jsDay,
+        ...info,
+        completedCount: log?.completedBlockIds?.length || 0,
+        totalCount,
+      })
+    }
+    return out
+  }
+
+  function getSundaySummary(profileId) {
+    const profile = getProfile(profileId)
+    const prefix = `${profileId}:`
+    const endOfDayEntries = Object.entries(state.endOfDayEntries || {})
+      .filter(([k]) => k.startsWith(prefix))
+      .map(([, v]) => v)
+    return computeSundayThreeLineSummary({
+      weeklySolved: getWeeklySolvedQuestions(profileId),
+      weeklyTarget: profile.weeklyQuestionTarget || 0,
+      trafficHistory: getTrafficLightHistory(profileId, 7),
+      endOfDayEntries,
+    })
+  }
+
+  function setForceDarkTheme(enabled) {
+    state.forceDarkTheme = Boolean(enabled)
+  }
+
+  function setDonemModu(mode) {
+    if (['okul', 'sinav', 'tatil'].includes(mode)) {
+      state.donemModu = mode
+    }
+  }
+
+  function updateMorningAlarmDay(profileId, gunNo, patch) {
+    if (!state.morningAlarms[profileId]?.gunler) return
+    state.morningAlarms[profileId].gunler[gunNo] = {
+      ...state.morningAlarms[profileId].gunler[gunNo],
+      ...patch,
+    }
+  }
+
+  function toggleCancelTomorrowAlarm(profileId) {
+    const tomorrow = new Date(effectiveNow.value)
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    const tomorrowKey = getDateKey(tomorrow)
+    const current = state.morningAlarms[profileId]?.yarin_iptal_tarih
+    state.morningAlarms[profileId].yarin_iptal_tarih = current === tomorrowKey ? null : tomorrowKey
+  }
+
+  function updateMorningNote(profileId, note) {
+    state.morningAlarms[profileId].sabah_notu = String(note || '')
+  }
+
+  function updateBedtime(profileId, hhmm) {
+    state.bedtimes[profileId] = hhmm || getDefaultBedtime(profileId)
+  }
+
+  function getBadgeStats(profileId) {
+    const prefix = `${profileId}:`
+    const entries = Object.entries(state.dailyLogs).filter(([k]) => k.startsWith(prefix))
+    const readingDays = entries.filter(([, l]) => (l?.readingPages || 0) > 0).length
+    const deskChecks = entries.reduce((s, [, l]) => s + (l?.deskCheckDoneIds?.length || 0), 0)
+    return { readingDays, deskChecks }
+  }
+
+  function getWeeklySolvedQuestions(profileId) {
+    const prefix = `${profileId}:`
+    return Object.entries(state.dailyLogs)
+      .filter(([k]) => k.startsWith(prefix))
+      .reduce((sum, [, log]) => sum + (log?.questionsSolved || 0), 0)
+  }
+
+  function resetAllData() {
+    if (unsubscribeRealtime) {
+      unsubscribeRealtime()
+      unsubscribeRealtime = null
+      realtimeStarted = false
+    }
+    clearState()
+    const fresh = createDefaultState()
+    Object.keys(state).forEach((k) => {
+      delete state[k]
+    })
+    Object.assign(state, fresh)
+    parentVerified.value = false
+    setParentSessionToken(null)
+    nowRef.value = getEffectiveNow(state.simulation)
+  }
+
+  function getProfile(profileId) {
+    return PROFILES[profileId] || PROFILES.grade7
+  }
+
+  return {
+    state,
+    effectiveNow,
+    dayIndex,
+    nowMinutes,
+    nowSeconds,
+    formattedClock,
+    formattedHHMM,
+    todayKey,
+    quietModeActive,
+    quietWarningActive,
+    syncStatus,
+    lastSyncError,
+    lastSyncAt,
+    parentVerified,
+    isOnline,
+    pendingQueueCount,
+    isSupabaseConfigured,
+    setRole,
+    setParentVerified,
+    toggleSound,
+    toggleBuffer,
+    setSimulation,
+    getDayLog,
+    getDayBlocks,
+    getDayScheduleMeta,
+    getDailyException,
+    toggleCourseCancelled,
+    toggleLightDay,
+    getSundaySummary,
+    setForceDarkTheme,
+    setDonemModu,
+    updateMorningAlarmDay,
+    toggleCancelTomorrowAlarm,
+    updateMorningNote,
+    updateBedtime,
+    toggleBlockComplete,
+    loadSeedTemplate,
+    addScheduleBlock,
+    editScheduleBlock,
+    removeScheduleBlock,
+    importAiScheduleBlocks,
+    getEndOfDayEntry,
+    saveEndOfDayEntry,
+    connectRotaBridge,
+    disconnectRotaBridge,
+    addQuestions,
+    incrementMetric,
+    toggleRota,
+    addReward,
+    markAtDesk,
+    recordMicroCheck,
+    approvePastBlockAsParent,
+    applyExcuseShield,
+    sendQuietHelpRequest,
+    acknowledgeHelpRequest,
+    updateFamilyGoalReward,
+    getTrafficLightHistory,
+    getBadgeStats,
+    getWeeklySolvedQuestions,
+    resetAllData,
+    getProfile,
+  }
+}

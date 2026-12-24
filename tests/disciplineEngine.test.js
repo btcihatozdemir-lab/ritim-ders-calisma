@@ -1,0 +1,126 @@
+import { describe, it, expect } from 'vitest'
+import {
+  isExemptFromMinDuration,
+  requiresDeskCheck,
+  requiresScratchpadCheck,
+  findReferenceBlockIndex,
+  evaluateBlockAccess,
+  computeFamilyGoalProgress,
+  computeGrade7Level,
+  computeTrafficLightDay,
+} from '../src/utils/disciplineEngine.js'
+import { parseTimeToMinutes } from '../src/utils/timeEngine.js'
+
+const sampleBlocks = [
+  { id: 'b0', start: '16:30', end: '17:00', category: 'homework', title: 'Ödev' },
+  { id: 'b1', start: '17:00', end: '18:00', category: 'questions', title: '40 Soru Matematik' },
+  { id: 'b2', start: '18:30', end: '19:15', category: 'meal', title: 'Akşam Yemeği' },
+  { id: 'b3', start: '19:15', end: '20:00', category: 'questions', title: '30 Soru Fen' },
+  { id: 'b4', start: '20:00', end: '20:30', category: 'quiet', isQuiet: true, title: 'Tam Sessizlik' },
+]
+
+describe('±1 Sıra Hiyerarşisi ve Geçmiş Kilit', () => {
+  it('mevcut bloktan 2 veya daha fazla geride kalan işaretsiz blok otomatik kilitlenir', () => {
+    const refIdx = findReferenceBlockIndex(sampleBlocks, parseTimeToMinutes('19:45')) // b3 (idx=3)
+    expect(refIdx).toBe(3)
+
+    // b0 (idx=0) ve b1 (idx=1): 2+ geride -> locked_past
+    expect(
+      evaluateBlockAccess({
+        block: sampleBlocks[0],
+        blockIndex: 0,
+        refIndex: refIdx,
+        nowMinutes: parseTimeToMinutes('19:45'),
+      }).status
+    ).toBe('locked_past')
+
+    // b2 (idx=2): 1 önceki (yemek muaf) -> available
+    expect(
+      evaluateBlockAccess({
+        block: sampleBlocks[2],
+        blockIndex: 2,
+        refIndex: refIdx,
+        nowMinutes: parseTimeToMinutes('19:45'),
+      }).canComplete
+    ).toBe(true)
+  })
+})
+
+describe('%60 Minimum Süre Koruması', () => {
+  it('çalışma bloğu %60 dolmadan işaretlenemez, %60 sonrası veya kronometre bitince açılır', () => {
+    const block = sampleBlocks[1] // 17:00–18:00 (60 dk)
+    // 17:20 -> %33
+    const early = evaluateBlockAccess({
+      block,
+      blockIndex: 1,
+      refIndex: 1,
+      nowMinutes: parseTimeToMinutes('17:20'),
+    })
+    expect(early.status).toBe('locked_duration')
+    expect(early.canComplete).toBe(false)
+
+    // 17:36 -> %60
+    const ready = evaluateBlockAccess({
+      block,
+      blockIndex: 1,
+      refIndex: 1,
+      nowMinutes: parseTimeToMinutes('17:36'),
+    })
+    expect(ready.canComplete).toBe(true)
+
+    // Kronometre tamamlandıysa erken de açılır
+    const bypassed = evaluateBlockAccess({
+      block,
+      blockIndex: 1,
+      refIndex: 1,
+      nowMinutes: parseTimeToMinutes('17:10'),
+      pomodoroFinished: true,
+    })
+    expect(bypassed.canComplete).toBe(true)
+  })
+
+  it('yemek, uyku ve sessiz saat %60 kuralından muaftır', () => {
+    expect(isExemptFromMinDuration(sampleBlocks[2])).toBe(true)
+    expect(isExemptFromMinDuration(sampleBlocks[4])).toBe(true)
+    expect(isExemptFromMinDuration(sampleBlocks[1])).toBe(false)
+  })
+})
+
+describe('Yaşa Özel Mikro Kontroller', () => {
+  it('3. sınıfta ders bloğu masa kontrolü, 7. sınıfta matematik/fen kağıt kontrolü ister', () => {
+    expect(requiresDeskCheck(sampleBlocks[1], 'grade3')).toBe(true)
+    expect(requiresDeskCheck(sampleBlocks[2], 'grade3')).toBe(false)
+
+    expect(requiresScratchpadCheck(sampleBlocks[1], 'grade7')).toBe(true)
+    expect(requiresScratchpadCheck(sampleBlocks[3], 'grade7')).toBe(true)
+    expect(requiresScratchpadCheck(sampleBlocks[2], 'grade7')).toBe(false)
+  })
+})
+
+describe('Ortak Aile Barı ve Seviye', () => {
+  it('iki kardeşin katkısını %50+%50 birleştirir ve %80 eşiğinde ödülü açar', () => {
+    const res = computeFamilyGoalProgress({ xp7: 480, stars3: 32, xpTarget: 600, starsTarget: 40, thresholdPct: 80 })
+    expect(res.combinedPct).toBe(80)
+    expect(res.unlocked).toBe(true)
+
+    const below = computeFamilyGoalProgress({ xp7: 300, stars3: 20, xpTarget: 600, starsTarget: 40, thresholdPct: 80 })
+    expect(below.combinedPct).toBe(50)
+    expect(below.unlocked).toBe(false)
+  })
+
+  it('7. sınıf XP değerini doğru seviyeye çevirir', () => {
+    expect(computeGrade7Level(0).level).toBe(1)
+    expect(computeGrade7Level(260).level).toBe(2)
+    expect(computeGrade7Level(500).level).toBe(3)
+  })
+})
+
+describe('Trafik Işığı Özeti', () => {
+  it('yeşil, sarı, kırmızı ve mavi (mazeret kalkanı) durumlarını doğru üretir', () => {
+    expect(computeTrafficLightDay({ excuseShieldUsed: true }).status).toBe('blue')
+    expect(computeTrafficLightDay({ completedCount: 5, totalCount: 6 }).status).toBe('green')
+    expect(computeTrafficLightDay({ completedCount: 5, totalCount: 6, bufferUsed: true }).status).toBe('yellow')
+    expect(computeTrafficLightDay({ completedCount: 5, totalCount: 6, parentApprovedCount: 1 }).status).toBe('yellow')
+    expect(computeTrafficLightDay({ completedCount: 1, totalCount: 6 }).status).toBe('red')
+  })
+})

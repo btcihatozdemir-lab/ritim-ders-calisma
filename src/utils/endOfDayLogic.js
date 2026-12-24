@@ -1,0 +1,203 @@
+import { parseTimeToMinutes } from './timeEngine.js'
+
+export const DEFAULT_SUBJECTS = {
+  grade7: ['Türkçe', 'Matematik', 'Fen Bilimleri', 'İnkılap Tarihi', 'Din Kültürü', 'İngilizce'],
+  grade3: ['Türkçe', 'Matematik', 'Hayat Bilgisi', 'Fen Bilimleri', 'İngilizce'],
+}
+
+export const END_OF_DAY_TIMES = {
+  grade7: '22:05',
+  grade3: '20:30',
+}
+
+/**
+ * Verilen saat gün sonu formunun otomatik aktif olma saatine ulaştı mı?
+ * 3. Sınıf: 20:30 / 7. Sınıf: 22:05
+ */
+export function isEndOfDayTime(nowMinutes, profileId) {
+  const triggerTime = END_OF_DAY_TIMES[profileId] || END_OF_DAY_TIMES.grade7
+  return nowMinutes >= parseTimeToMinutes(triggerTime)
+}
+
+/**
+ * Net hesaplaması:
+ * - 7. Sınıf (LGS): 3 yanlış 1 doğruyu götürür (D - Y/3)
+ * - 3. Sınıf (İlkokul): Yanlış götürmez, net = doğru
+ */
+export function calculateNet(dogru, yanlis, profileId = 'grade7') {
+  const d = Math.max(0, Number(dogru) || 0)
+  const y = Math.max(0, Number(yanlis) || 0)
+  if (profileId === 'grade3') {
+    return d
+  }
+  const net = d - y / 3
+  return Math.round(net * 100) / 100
+}
+
+/**
+ * Ders bazlı konu tekrarı uyarısı:
+ * - 7. Sınıf: 20 soruda 3–4 yanlışta "10 dk kısa özet",
+ *             20 soruda 5+ yanlışta (%25+) "Yeni teste geçme, Doping konu tekrarı + 15 telafi sorusu"
+ * - 3. Sınıf: 10 soruda 3+ yanlışta "5 dk birlikte tekrar"
+ */
+export function getTopicReviewWarning(subjectRow, profileId = 'grade7') {
+  const cozulen = Math.max(0, Number(subjectRow?.cozulen) || 0)
+  const yanlis = Math.max(0, Number(subjectRow?.yanlis) || 0)
+  if (cozulen === 0 || yanlis === 0) return null
+
+  const ratio = yanlis / cozulen
+
+  if (profileId === 'grade3') {
+    const normalizedPer10 = ratio * 10
+    if (yanlis >= 3 && (cozulen <= 10 || normalizedPer10 >= 3)) {
+      return {
+        level: 'warning',
+        message: '5 dk birlikte tekrar önerilir.',
+      }
+    }
+    return null
+  }
+
+  // 7. Sınıf (LGS)
+  const normalizedPer20 = ratio * 20
+  if (ratio >= 0.25 || (cozulen >= 15 && yanlis >= 5) || normalizedPer20 >= 5) {
+    return {
+      level: 'critical',
+      message: 'Yeni teste geçme, Doping konu tekrarı + 15 telafi sorusu!',
+    }
+  }
+
+  if (normalizedPer20 >= 3 || (cozulen >= 15 && yanlis >= 3 && yanlis <= 4)) {
+    return {
+      level: 'warning',
+      message: '10 dk kısa özet önerilir.',
+    }
+  }
+
+  return null
+}
+
+/**
+ * Boş gün sonu kaydı şablonu oluşturur.
+ */
+export function createEmptyEndOfDayEntry(profileId = 'grade7', dateKey = '') {
+  const subjects = DEFAULT_SUBJECTS[profileId] || DEFAULT_SUBJECTS.grade7
+  return {
+    tarih: dateKey,
+    ders_kayitlari: subjects.map((ders) => ({
+      ders,
+      cozulen: 0,
+      dogru: 0,
+      yanlis: 0,
+      net: 0,
+    })),
+    kitap_adi: '',
+    kitap_sayfa: 0,
+    tr_kelimeler: [{ kelime: '', anlam: '' }],
+    ing_kelimeler: [{ kelime: '', anlam: '' }],
+    atasozu_deyimler: [{ ifade: '', anlam: '', tur: 'atasozu' }],
+    yatma_onaylari: {
+      el_yuz: false,
+      dis: false,
+      canta_oda: false,
+    },
+    rota_aktarildi: false,
+    rota_aktarim_at: null,
+  }
+}
+
+/**
+ * Tüm ders kayıtları için toplam çözülen, doğru, yanlış ve net değerlerini hesaplar.
+ */
+export function summarizeEndOfDaySubjects(dersKayitlari, profileId = 'grade7') {
+  return (dersKayitlari || []).reduce(
+    (acc, row) => {
+      const cozulen = Math.max(0, Number(row.cozulen) || 0)
+      const dogru = Math.max(0, Number(row.dogru) || 0)
+      const yanlis = Math.max(0, Number(row.yanlis) || 0)
+      const net = calculateNet(dogru, yanlis, profileId)
+      return {
+        toplam_cozulen: acc.toplam_cozulen + cozulen,
+        toplam_dogru: acc.toplam_dogru + dogru,
+        toplam_yanlis: acc.toplam_yanlis + yanlis,
+        toplam_net: Math.round((acc.toplam_net + net) * 100) / 100,
+      }
+    },
+    { toplam_cozulen: 0, toplam_dogru: 0, toplam_yanlis: 0, toplam_net: 0 }
+  )
+}
+
+/**
+ * "İlk Girilen Geçerli" Kuralı:
+ * Ritim'de çocuk birden fazla Türkçe kelime, İngilizce kelime veya atasözü/deyim
+ * girmiş olsa bile, Rota'nın tekil alanlarına YALNIZCA ilk dolu kayıt aktarılır.
+ * Tam liste Ritim / Supabase tarafında eksiksiz saklanmaya devam eder.
+ */
+export function extractFirstValidRotaEntries(entry) {
+  const firstTr = (entry?.tr_kelimeler || []).find(
+    (item) => String(item?.kelime || '').trim().length > 0
+  )
+  const firstIng = (entry?.ing_kelimeler || []).find(
+    (item) => String(item?.kelime || '').trim().length > 0
+  )
+  const firstDeyim = (entry?.atasozu_deyimler || []).find(
+    (item) => String(item?.ifade || '').trim().length > 0
+  )
+
+  return {
+    ...(firstTr
+      ? {
+          Kelime: String(firstTr.kelime).trim(),
+          KelimeAnlam: String(firstTr.anlam || '').trim(),
+        }
+      : {}),
+    ...(firstIng
+      ? {
+          IngilizceKelime: String(firstIng.kelime).trim(),
+          IngilizceAnlam: String(firstIng.anlam || '').trim(),
+        }
+      : {}),
+    ...(firstDeyim
+      ? {
+          Deyim: String(firstDeyim.ifade).trim(),
+          DeyimAnlam: String(firstDeyim.anlam || '').trim(),
+        }
+      : {}),
+  }
+}
+
+/**
+ * "Oku-Birleştir-Yaz" Kuralı:
+ * Rota'nın POST /rota/cetele/bugun endpoint'i tam üzerine yazdığı için,
+ * önce mevcut günün kaydı okunur, Ritim alanları üzerine birleştirilir,
+ * mevcut diğer tüm alanlar ASLA silinmez.
+ */
+export function mergeRotaDayPayload(existingPayload, entry, profileId = 'grade7') {
+  const base = existingPayload && typeof existingPayload === 'object'
+    ? { ...existingPayload }
+    : {}
+
+  const summary = summarizeEndOfDaySubjects(entry?.ders_kayitlari || [], profileId)
+  const firstSingles = extractFirstValidRotaEntries(entry)
+
+  const kitapSayfa = Math.max(0, Number(entry?.kitap_sayfa) || 0)
+  const kitapAdi = String(entry?.kitap_adi || '').trim()
+
+  return {
+    ...base,
+    // Soru özetleri
+    CozulenSoru: summary.toplam_cozulen > 0 ? summary.toplam_cozulen : (base.CozulenSoru ?? 0),
+    DogruSayisi: summary.toplam_cozulen > 0 ? summary.toplam_dogru : (base.DogruSayisi ?? 0),
+    YanlisSayisi: summary.toplam_cozulen > 0 ? summary.toplam_yanlis : (base.YanlisSayisi ?? 0),
+    NetSayisi: summary.toplam_cozulen > 0 ? summary.toplam_net : (base.NetSayisi ?? 0),
+    // Kitap
+    ...(kitapSayfa > 0 ? { KitapSayfa: kitapSayfa } : {}),
+    ...(kitapAdi ? { KitapAdi: kitapAdi } : {}),
+    // İlk girilen geçerli tekil kelime/deyim alanları (boşsa mevcut Rota değerini ezme!)
+    ...firstSingles,
+    // Yatma hazırlığı onayları
+    ElYuzYikama: Boolean(entry?.yatma_onaylari?.el_yuz || base.ElYuzYikama),
+    DisFircalama: Boolean(entry?.yatma_onaylari?.dis || base.DisFircalama),
+    CantaOdaDuzeni: Boolean(entry?.yatma_onaylari?.canta_oda || base.CantaOdaDuzeni),
+  }
+}
