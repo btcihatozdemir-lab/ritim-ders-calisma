@@ -74,6 +74,7 @@ create index if not exists idx_gunluk_gorevler_profil_tarih on public.gunluk_gor
 create or replace function public.touch_aile_durum_updated_at()
 returns trigger
 language plpgsql
+set search_path = public, pg_temp
 as $$
 begin
   new.guncellendi_at = now();
@@ -96,6 +97,7 @@ create or replace function public.current_aile_id()
 returns uuid
 language sql
 stable
+set search_path = public, pg_temp
 as $$
   select nullif(auth.jwt() ->> 'aile_id', '')::uuid;
 $$;
@@ -104,6 +106,7 @@ create or replace function public.is_parent_session()
 returns boolean
 language sql
 stable
+set search_path = public, pg_temp
 as $$
   select coalesce((auth.jwt() ->> 'is_parent')::boolean, false);
 $$;

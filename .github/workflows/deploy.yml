@@ -36,6 +36,10 @@ jobs:
       - name: Build for GitHub Pages
         env:
           BASE_PATH: "/${{ github.event.repository.name }}/"
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_AILE_ID: ${{ secrets.VITE_AILE_ID }}
+          VITE_ENABLE_AI_EDGE_FUNCTION: ${{ secrets.VITE_ENABLE_AI_EDGE_FUNCTION }}
         run: npm run build
 
       - name: Upload Pages artifact
