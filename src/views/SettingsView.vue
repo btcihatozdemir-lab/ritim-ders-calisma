@@ -26,6 +26,7 @@ const isStudentDevice = computed(() => state.role === 'grade7' || state.role ===
 const pinInput = ref('')
 const pinError = ref('')
 const pinBusy = ref(false)
+const pinSetupMode = ref(false)
 const showParentUnlock = ref(false)
 
 function switchRole(role) {
@@ -47,11 +48,19 @@ async function unlockAsParent() {
   if (!pinInput.value.trim()) return
   pinBusy.value = true
   try {
-    const res = await verifyParentPin(pinInput.value.trim())
+    const res = await verifyParentPin(
+      pinInput.value.trim(),
+      undefined,
+      pinSetupMode.value ? 'set-pin' : 'verify'
+    )
     if (res?.ok && res.token) {
       setParentVerified(true, res.token)
       setRole('parent')
+      pinSetupMode.value = false
       router.push('/ebeveyn')
+    } else if (res?.needsSetup) {
+      pinSetupMode.value = true
+      pinError.value = 'Henüz ebeveyn PIN tanımlanmamış. Tekrar tıklayarak bu kodu ilk PIN olarak oluşturabilirsiniz.'
     } else {
       pinError.value = res?.error || 'Hatalı PIN.'
     }
@@ -165,7 +174,7 @@ function handleReset() {
               :disabled="pinBusy"
               class="rounded-xl px-4 py-2 text-xs font-bold bg-indigo-600 text-white cursor-pointer disabled:opacity-50"
             >
-              {{ pinBusy ? 'Kontrol...' : 'Ebeveyn Olarak Aç' }}
+              {{ pinBusy ? 'Kontrol...' : (pinSetupMode ? 'PIN Oluştur & Ebeveyn Aç' : 'Ebeveyn Olarak Aç') }}
             </button>
           </form>
           <button
