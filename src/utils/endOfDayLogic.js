@@ -201,3 +201,66 @@ export function mergeRotaDayPayload(existingPayload, entry, profileId = 'grade7'
     CantaOdaDuzeni: Boolean(entry?.yatma_onaylari?.canta_oda || base.CantaOdaDuzeni),
   }
 }
+
+const SUBJECT_NAME_TO_ROTA_CODE = {
+  'türkçe': 'turkce',
+  'turkce': 'turkce',
+  'matematik': 'matematik',
+  'fen': 'fen',
+  'fen bilimleri': 'fen',
+  'inkılap': 'inkilap',
+  'inkilap': 'inkilap',
+  'inkılap tarihi': 'inkilap',
+  'din': 'din',
+  'din kültürü': 'din',
+  'ingilizce': 'ingilizce',
+}
+
+/**
+ * Rota'nın GERÇEK `/rota/cetele/bugun` snake_case sözleşmesine göre
+ * Oku-Birleştir-Yaz (existing `kayit` alanlarını koruyarak) yükü üretir.
+ * İlk girilen geçerli Türkçe kelime, İngilizce kelime ve atasözü/deyim aktarılır.
+ */
+export function mergeRotaNativeDayPayload(existingKayit, entry) {
+  const base = existingKayit && typeof existingKayit === 'object'
+    ? { ...existingKayit }
+    : {}
+
+  // Ders bazlı soru/doğru/yanlış alanları
+  for (const row of entry?.ders_kayitlari || []) {
+    const key = String(row?.ders || '').trim().toLocaleLowerCase('tr-TR')
+    const code = SUBJECT_NAME_TO_ROTA_CODE[key]
+    if (!code) continue
+    const soru = Math.max(0, Number(row.cozulen) || 0)
+    const dogru = Math.max(0, Number(row.dogru) || 0)
+    const yanlis = Math.max(0, Number(row.yanlis) || 0)
+    if (soru > 0 || dogru > 0 || yanlis > 0) {
+      base[`${code}_soru`] = soru
+      base[`${code}_dogru`] = dogru
+      base[`${code}_yanlis`] = yanlis
+    }
+  }
+
+  // Kitap alanları (boşsa mevcut Rota değerini ezme)
+  const kitapAdi = String(entry?.kitap_adi || '').trim()
+  const kitapSayfa = Math.max(0, Number(entry?.kitap_sayfa) || 0)
+  if (kitapAdi) base.kitap_adi = kitapAdi
+  if (kitapSayfa > 0) base.kitap_sayfa = kitapSayfa
+
+  // İlk girilen geçerli tekil kelime / İngilizce / atasözü-deyim
+  const singles = extractFirstValidRotaEntries(entry)
+  if (singles.Kelime) {
+    base.kelime = singles.Kelime
+    base.kelime_anlam = singles.KelimeAnlam
+  }
+  if (singles.IngilizceKelime) {
+    base.ingilizce_kelime = singles.IngilizceKelime
+    base.ingilizce_anlam = singles.IngilizceAnlam
+  }
+  if (singles.Deyim) {
+    base.deyim = singles.Deyim
+    base.deyim_anlam = singles.DeyimAnlam
+  }
+
+  return base
+}

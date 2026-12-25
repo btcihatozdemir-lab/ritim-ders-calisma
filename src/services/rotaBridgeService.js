@@ -1,4 +1,4 @@
-import { mergeRotaDayPayload } from '../utils/endOfDayLogic.js'
+import { mergeRotaDayPayload, mergeRotaNativeDayPayload } from '../utils/endOfDayLogic.js'
 
 const ROTA_API_BASE = import.meta.env.VITE_ROTA_API_URL?.trim() || ''
 export const isRotaLiveApiConfigured = Boolean(ROTA_API_BASE)
@@ -24,7 +24,7 @@ export async function pairWithRotaCode(profilId, rawCode) {
     }
   }
 
-  const res = await fetch(`${ROTA_API_BASE}/rota/kopru/bagla`, {
+  const res = await fetch(`${ROTA_API_BASE}/kopru/bagla`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kod: code }),
@@ -48,7 +48,7 @@ export async function revokeRotaBridge(bridgeToken) {
   if (!isRotaLiveApiConfigured || !bridgeToken || bridgeToken.startsWith('mock-')) {
     return { ok: true, mock: true }
   }
-  await fetch(`${ROTA_API_BASE}/rota/kopru/iptal`, {
+  await fetch(`${ROTA_API_BASE}/kopru/iptal`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${bridgeToken}` },
   }).catch(() => {})
@@ -80,8 +80,8 @@ export async function syncEndOfDayToRota({
 
   // Mock modda gerçek ağ isteği yapmadan oku-birleştir-yaz sonucunu üret
   if (!isRotaLiveApiConfigured || bridgeToken.startsWith('mock-')) {
-    const existing = mockExisting || { MevcutOzelNot: 'ROTA-korunan-alan', DersCalismaDk: 45 }
-    const mergedPayload = mergeRotaDayPayload(existing, entry, profileId)
+    const existing = mockExisting || { gun_notu: 'ROTA-korunan-not', verim: 4 }
+    const mergedPayload = mergeRotaNativeDayPayload(existing, entry)
     return {
       ok: true,
       skipped: false,
@@ -93,18 +93,19 @@ export async function syncEndOfDayToRota({
     }
   }
 
-  // Gerçek mod: 1) OKU
-  const getRes = await fetch(`${ROTA_API_BASE}/rota/cetele/bugun`, {
+  // Gerçek mod: 1) OKU (Rota { kayit: {...}, hazir: true } zarfı döndürür)
+  const getRes = await fetch(`${ROTA_API_BASE}/cetele/bugun`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${bridgeToken}` },
   })
-  const existing = getRes.ok ? await getRes.json() : {}
+  const getJson = getRes.ok ? await getRes.json() : {}
+  const existingKayit = getJson?.kayit || {}
 
-  // 2) BİRLEŞTİR
-  const mergedPayload = mergeRotaDayPayload(existing, entry, profileId)
+  // 2) BİRLEŞTİR (snake_case Rota şeması + ilk girilen geçerli kuralı)
+  const mergedPayload = mergeRotaNativeDayPayload(existingKayit, entry)
 
   // 3) YAZ
-  const postRes = await fetch(`${ROTA_API_BASE}/rota/cetele/bugun`, {
+  const postRes = await fetch(`${ROTA_API_BASE}/cetele/bugun`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

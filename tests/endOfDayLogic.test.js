@@ -5,6 +5,7 @@ import {
   isEndOfDayTime,
   extractFirstValidRotaEntries,
   mergeRotaDayPayload,
+  mergeRotaNativeDayPayload,
 } from '../src/utils/endOfDayLogic.js'
 import { syncEndOfDayToRota } from '../src/services/rotaBridgeService.js'
 
@@ -132,5 +133,53 @@ describe('ROTA Köprüsü: Oku-Birleştir-Yaz Mantığı', () => {
     expect(res.ok).toBe(true)
     expect(res.skipped).toBe(true)
     expect(res.reason).toBe('not_connected')
+  })
+
+  it('Rota gerçek snake_case şemasında (turkce_soru, kelime, deyim) oku-birleştir-yaz yapar', () => {
+    const existingKayit = {
+      gun_notu: 'Korunmalı not',
+      verim: 5,
+      turkce_soru: 20,
+      turkce_dogru: 18,
+      turkce_yanlis: 2,
+      ingilizce_kelime: 'Existing',
+      ingilizce_anlam: 'Mevcut',
+    }
+    const entry = {
+      ders_kayitlari: [
+        { ders: 'Matematik', cozulen: 40, dogru: 35, yanlis: 5 },
+        { ders: 'Fen Bilimleri', cozulen: 20, dogru: 17, yanlis: 3 },
+      ],
+      kitap_adi: 'Simyacı',
+      kitap_sayfa: 30,
+      tr_kelimeler: [
+        { kelime: 'Azim', anlam: 'Kararlılık' },
+        { kelime: 'Gayret', anlam: 'Çaba' },
+      ],
+      ing_kelimeler: [{ kelime: '', anlam: '' }],
+      atasozu_deyimler: [
+        { ifade: 'Sabır acıdır', anlam: 'Sonu tatlıdır', tur: 'atasozu' },
+        { ifade: 'İkinci deyim', anlam: 'Aktarılmaz', tur: 'deyim' },
+      ],
+    }
+
+    const merged = mergeRotaNativeDayPayload(existingKayit, entry)
+    // Mevcut alanlar korunur
+    expect(merged.gun_notu).toBe('Korunmalı not')
+    expect(merged.verim).toBe(5)
+    expect(merged.turkce_soru).toBe(20)
+    expect(merged.ingilizce_kelime).toBe('Existing')
+    // Yeni ders ve kitap alanları eklenir
+    expect(merged.matematik_soru).toBe(40)
+    expect(merged.matematik_dogru).toBe(35)
+    expect(merged.matematik_yanlis).toBe(5)
+    expect(merged.fen_soru).toBe(20)
+    expect(merged.kitap_adi).toBe('Simyacı')
+    expect(merged.kitap_sayfa).toBe(30)
+    // İlk girilen geçerli kelime ve atasözü/deyim yazılır
+    expect(merged.kelime).toBe('Azim')
+    expect(merged.kelime_anlam).toBe('Kararlılık')
+    expect(merged.deyim).toBe('Sabır acıdır')
+    expect(merged.deyim_anlam).toBe('Sonu tatlıdır')
   })
 })
