@@ -455,6 +455,24 @@ alter table public.aile_durum
   check (donem_modu in ('okul', 'sinav', 'tatil'));
 
 -- ============================================================================
+-- AÇIK YETKİ TANIMLARI (Data API / Edge Function için)
+-- Not: aileler tablosuna anon/authenticated erişimi KAPALIDIR; yalnızca service_role erişir.
+-- ============================================================================
+grant select, insert, update, delete on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+
+grant select, insert, update, delete on
+  public.profiller,
+  public.program_bloklari,
+  public.aile_durum,
+  public.gunluk_gorevler,
+  public.gun_sonu_kayitlari,
+  public.rota_koprusu,
+  public.gunluk_istisnalar
+to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
+-- ============================================================================
 -- ÖRNEK BAŞLANGIÇ VERİSİ (Opsiyonel — SQL Editor'de bir kez çalıştırabilirsiniz)
 -- PIN kurulumu için ilk kez verify-pin Edge Function'ını { action: "set-pin" }
 -- ile çağırarak güvenli PBKDF2-SHA256 hash oluşturabilirsiniz.
