@@ -40,6 +40,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_AILE_ID: ${{ secrets.VITE_AILE_ID }}
           VITE_ENABLE_AI_EDGE_FUNCTION: ${{ secrets.VITE_ENABLE_AI_EDGE_FUNCTION }}
+          VITE_ROTA_API_URL: ${{ secrets.VITE_ROTA_API_URL }}
         run: npm run build
 
       - name: Upload Pages artifact
