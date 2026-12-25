@@ -1,0 +1,26 @@
+{
+  "name": "Ritim Ebeveyn Paneli",
+  "short_name": "Ritim Veli",
+  "description": "Ritim aile yönetim, program editörü ve canlı takip paneli",
+  "lang": "tr",
+  "start_url": "./#/ebeveyn",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef2ff",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

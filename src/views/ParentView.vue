@@ -174,9 +174,14 @@ function lockEditor() {
 }
 
 function openProfile(role) {
-  setRole(role)
+  // Ebeveyn cihazında önizleme yaparken device role 'parent' olarak kalsın
   router.push(`/kokpit/${role}`)
 }
+
+const pwaBaseUrl = computed(() => {
+  if (typeof window === 'undefined') return ''
+  return `${window.location.origin}${window.location.pathname}`
+})
 
 function quickSim(time, simDay = dayIndex.value) {
   setSimulation({ enabled: true, dayIndex: simDay, time })
@@ -756,6 +761,29 @@ function quickSim(time, simDay = dayIndex.value) {
             <p v-if="rotaFeedback[pKey]" class="text-[11px] font-semibold text-slate-700">
               {{ rotaFeedback[pKey] }}
             </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Ayrı PWA Kurulum Linkleri (Her Cihaz Kendi Uygulamasını Kurar) -->
+      <section class="rounded-3xl p-5 bg-white border border-slate-200 shadow-sm space-y-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">Ayrı PWA Kurulumu</span>
+          <h3 class="text-base font-bold text-slate-900">Her Cihaza Kendi Ekranını Kur</h3>
+          <p class="text-xs text-slate-500">Öğrenci cihazlarında <strong>Ebeveyn</strong> sekmesi gizlidir ve <code>/ebeveyn</code> erişimi kilitlidir.</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+          <div class="rounded-2xl p-3 bg-indigo-50 border border-indigo-200">
+            <div class="font-bold text-indigo-900">Ebeveyn Telefonu</div>
+            <div class="text-[11px] text-indigo-700 break-all mt-0.5">{{ pwaBaseUrl }}#/ebeveyn</div>
+          </div>
+          <div class="rounded-2xl p-3 bg-slate-900 text-slate-100 border border-slate-800">
+            <div class="font-bold text-sky-300">7. Sınıf Tableti</div>
+            <div class="text-[11px] text-slate-300 break-all mt-0.5">{{ pwaBaseUrl }}#/kokpit/grade7</div>
+          </div>
+          <div class="rounded-2xl p-3 bg-amber-50 border border-amber-200">
+            <div class="font-bold text-amber-900">3. Sınıf Tableti</div>
+            <div class="text-[11px] text-amber-800 break-all mt-0.5">{{ pwaBaseUrl }}#/kokpit/grade3</div>
           </div>
         </div>
       </section>

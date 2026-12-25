@@ -1,8 +1,11 @@
-const CACHE_NAME = 'ritim-cache-v1'
+const CACHE_NAME = 'ritim-cache-v2'
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './manifest-parent.webmanifest',
+  './manifest-grade7.webmanifest',
+  './manifest-grade3.webmanifest',
   './icon.svg',
   './icon-maskable.svg',
 ]

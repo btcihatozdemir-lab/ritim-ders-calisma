@@ -588,6 +588,6 @@ function testChime() {
       </div>
     </div>
 
-    <BottomNav :role="props.profileId" :theme="profile.theme" :is-quiet="quietModeActive" />
+    <BottomNav :role="state.role || props.profileId" :theme="effectiveTheme" :is-quiet="quietModeActive" />
   </div>
 </template>
