@@ -20,6 +20,30 @@ export function isEndOfDayTime(nowMinutes, profileId) {
 }
 
 /**
+ * ROTA zorunlu modal pencere durumu:
+ * - 'before': Henüz ROTA saati gelmedi
+ * - 'submitted': Bugünün verisi girildi/gönderildi
+ * - 'forced': ROTA saati geldi, uyku saatine kadar ZORUNLU modal açık (veri girilmeden kapanmaz!)
+ * - 'expired': Uyku saati geçti ve veri girilmedi ("Süre dolmuş — veri girilmedi")
+ */
+export function getEndOfDayWindowState({
+  nowMinutes,
+  profileId,
+  bedtime = null,
+  isSubmitted = false,
+}) {
+  if (isSubmitted) return 'submitted'
+  const startTime = END_OF_DAY_TIMES[profileId] || END_OF_DAY_TIMES.grade7
+  const endTime = bedtime || (profileId === 'grade3' ? '21:15' : '22:30')
+  const startMin = parseTimeToMinutes(startTime)
+  const endMin = parseTimeToMinutes(endTime)
+
+  if (nowMinutes < startMin) return 'before'
+  if (nowMinutes >= startMin && nowMinutes < endMin) return 'forced'
+  return 'expired'
+}
+
+/**
  * Net hesaplaması:
  * - 7. Sınıf (LGS): 3 yanlış 1 doğruyu götürür (D - Y/3)
  * - 3. Sınıf (İlkokul): Yanlış götürmez, net = doğru
@@ -91,11 +115,16 @@ export function createEmptyEndOfDayEntry(profileId = 'grade7', dateKey = '') {
       yanlis: 0,
       net: 0,
     })),
+    denemeler: [],
+    deneme: false,
     kitap_adi: '',
     kitap_sayfa: 0,
+    kitap_bitti: false,
     tr_kelimeler: [{ kelime: '', anlam: '' }],
     ing_kelimeler: [{ kelime: '', anlam: '' }],
-    atasozu_deyimler: [{ ifade: '', anlam: '', tur: 'atasozu' }],
+    atasozu_deyimler: [{ ifade: '', anlam: '', tur: 'deyim' }],
+    verim: null,
+    gun_notu: '',
     yatma_onaylari: {
       el_yuz: false,
       dis: false,
@@ -246,6 +275,11 @@ export function mergeRotaNativeDayPayload(existingKayit, entry) {
   const kitapSayfa = Math.max(0, Number(entry?.kitap_sayfa) || 0)
   if (kitapAdi) base.kitap_adi = kitapAdi
   if (kitapSayfa > 0) base.kitap_sayfa = kitapSayfa
+  if (typeof entry?.kitap_bitti === 'boolean') base.kitap_bitti = entry.kitap_bitti || Boolean(base.kitap_bitti)
+  if (entry?.deneme || (Array.isArray(entry?.denemeler) && entry.denemeler.length > 0)) base.deneme = true
+  if (typeof entry?.verim === 'number' && entry.verim >= 1 && entry.verim <= 5) base.verim = entry.verim
+  const gunNotu = String(entry?.gun_notu || '').trim()
+  if (gunNotu) base.gun_notu = gunNotu
 
   // İlk girilen geçerli tekil kelime / İngilizce / atasözü-deyim
   const singles = extractFirstValidRotaEntries(entry)

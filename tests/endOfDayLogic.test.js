@@ -3,6 +3,7 @@ import {
   calculateNet,
   getTopicReviewWarning,
   isEndOfDayTime,
+  getEndOfDayWindowState,
   extractFirstValidRotaEntries,
   mergeRotaDayPayload,
   mergeRotaNativeDayPayload,
@@ -40,6 +41,13 @@ describe('Gün Sonu Net Hesaplaması ve Konu Tekrarı Uyarıları', () => {
     expect(isEndOfDayTime(20 * 60 + 30, 'grade3')).toBe(true)
     expect(isEndOfDayTime(22 * 60 + 4, 'grade7')).toBe(false)
     expect(isEndOfDayTime(22 * 60 + 5, 'grade7')).toBe(true)
+  })
+
+  it('zorunlu modal ve süre doldu durumlarını doğru hesaplar', () => {
+    expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 4, profileId: 'grade7', bedtime: '22:30', isSubmitted: false })).toBe('before')
+    expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 10, profileId: 'grade7', bedtime: '22:30', isSubmitted: false })).toBe('forced')
+    expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 30, profileId: 'grade7', bedtime: '22:30', isSubmitted: false })).toBe('expired')
+    expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 35, profileId: 'grade7', bedtime: '22:30', isSubmitted: true })).toBe('submitted')
   })
 })
 

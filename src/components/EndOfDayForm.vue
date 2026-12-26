@@ -16,14 +16,44 @@ const props = defineProps({
   rotaBagli: { type: Boolean, default: false },
   theme: { type: String, default: 'dark' },
   isQuiet: { type: Boolean, default: false },
+  forced: { type: Boolean, default: false }, // true ise ROTA saati gelmiştir: veri gönderilmeden kapanmaz!
+  deadlineLabel: { type: String, default: '' },
 })
 
 const emit = defineEmits(['save', 'close'])
 
-const isPastel = computed(() => props.theme === 'pastel' && !props.isQuiet)
+const SUBJECT_DOT_COLORS = {
+  'Türkçe': '#8d4b32',
+  'Matematik': '#1e4d3a',
+  'Fen Bilimleri': '#21596f',
+  'Fen': '#21596f',
+  'İnkılap Tarihi': '#6d5424',
+  'İnkılap': '#6d5424',
+  'Hayat Bilgisi': '#6d5424',
+  'Din Kültürü': '#5a4874',
+  'Din': '#5a4874',
+  'İngilizce': '#3c5c49',
+}
+
+const VERIM_OPTIONS = [
+  { value: 1, emoji: '😫', label: 'Yorucu' },
+  { value: 2, emoji: '😕', label: 'Düşük' },
+  { value: 3, emoji: '🙂', label: 'Orta' },
+  { value: 4, emoji: '😊', label: 'İyi' },
+  { value: 5, emoji: '🤩', label: 'Harika' },
+]
+
+const activeTab = ref('soru') // 'soru' | 'deneme'
 const saving = ref(false)
 const saveNotice = ref('')
 const rotaNotice = ref('')
+
+// Deneme ekleme alt formu
+const examFormOpen = ref(false)
+const examType = ref('genel') // 'genel' | 'brans'
+const examName = ref('')
+const examBranchSubject = ref('Matematik')
+const examRows = ref([])
 
 function cloneEntry(src) {
   const base = createEmptyEndOfDayEntry(props.profileId, props.dateKey)
@@ -32,6 +62,7 @@ function cloneEntry(src) {
     ...base,
     ...src,
     ders_kayitlari: (src.ders_kayitlari?.length ? src.ders_kayitlari : base.ders_kayitlari).map((r) => ({ ...r })),
+    denemeler: Array.isArray(src.denemeler) ? src.denemeler.map((d) => ({ ...d })) : [],
     tr_kelimeler: (src.tr_kelimeler?.length ? src.tr_kelimeler : base.tr_kelimeler).map((r) => ({ ...r })),
     ing_kelimeler: (src.ing_kelimeler?.length ? src.ing_kelimeler : base.ing_kelimeler).map((r) => ({ ...r })),
     atasozu_deyimler: (src.atasozu_deyimler?.length ? src.atasozu_deyimler : base.atasozu_deyimler).map((r) => ({ ...r })),
@@ -49,6 +80,13 @@ watch(
 )
 
 const summary = computed(() => summarizeEndOfDaySubjects(form.value.ders_kayitlari, props.profileId))
+
+function shortSubjectName(name) {
+  if (name === 'Fen Bilimleri') return 'Fen'
+  if (name === 'İnkılap Tarihi') return 'İnkılap'
+  if (name === 'Din Kültürü') return 'Din'
+  return name
+}
 
 function syncNet(row) {
   const d = Math.max(0, Number(row.dogru) || 0)
@@ -72,23 +110,102 @@ function removeRow(listKey, idx) {
   form.value[listKey].splice(idx, 1)
 }
 
+// Deneme Ekleme
+function openExamForm(type) {
+  examType.value = type
+  examName.value = type === 'genel' ? `Genel Deneme ${(form.value.denemeler?.length || 0) + 1}` : ''
+  examBranchSubject.value = form.value.ders_kayitlari[0]?.ders || 'Matematik'
+  if (type === 'genel') {
+    examRows.value = form.value.ders_kayitlari.map((r) => ({
+      ders: r.ders,
+      cozulen: props.profileId === 'grade7' ? (['Türkçe', 'Matematik', 'Fen Bilimleri'].includes(r.ders) ? 20 : 10) : 10,
+      dogru: 0,
+      yanlis: 0,
+    }))
+  } else {
+    examRows.value = [{ ders: examBranchSubject.value, cozulen: 20, dogru: 0, yanlis: 0 }]
+  }
+  examFormOpen.value = true
+}
+
+function onBranchChange() {
+  if (examType.value === 'brans' && examRows.value.length > 0) {
+    examRows.value[0].ders = examBranchSubject.value
+  }
+}
+
+function addExamToDay() {
+  const rows = examRows.value.map((r) => ({
+    ders: r.ders,
+    cozulen: Math.max(0, Number(r.cozulen) || 0),
+    dogru: Math.max(0, Number(r.dogru) || 0),
+    yanlis: Math.max(0, Number(r.yanlis) || 0),
+  }))
+  const toplamSoru = rows.reduce((s, r) => s + r.cozulen, 0)
+  const toplamDogru = rows.reduce((s, r) => s + r.dogru, 0)
+  const toplamYanlis = rows.reduce((s, r) => s + r.yanlis, 0)
+  const toplamNet = calculateNet(toplamDogru, toplamYanlis, props.profileId)
+
+  form.value.denemeler.push({
+    id: `den-${Date.now()}`,
+    tur: examType.value,
+    ad: examName.value.trim() || (examType.value === 'genel' ? 'Genel Deneme' : `${examBranchSubject.value} Branş Denemesi`),
+    rows,
+    toplamSoru,
+    toplamDogru,
+    toplamYanlis,
+    toplamNet,
+  })
+  form.value.deneme = true
+
+  // Deneme soruları günlük Soru Çözümü tablosuna otomatik eklenir (Rota davranışı!)
+  for (const r of rows) {
+    const target = form.value.ders_kayitlari.find((d) => d.ders === r.ders)
+    if (!target) continue
+    target.cozulen = (Number(target.cozulen) || 0) + r.cozulen
+    target.dogru = (Number(target.dogru) || 0) + r.dogru
+    target.yanlis = (Number(target.yanlis) || 0) + r.yanlis
+    target.net = calculateNet(target.dogru, target.yanlis, props.profileId)
+  }
+
+  examFormOpen.value = false
+}
+
+function removeExam(idx) {
+  const ex = form.value.denemeler[idx]
+  if (ex?.rows) {
+    for (const r of ex.rows) {
+      const target = form.value.ders_kayitlari.find((d) => d.ders === r.ders)
+      if (!target) continue
+      target.cozulen = Math.max(0, (Number(target.cozulen) || 0) - (Number(r.cozulen) || 0))
+      target.dogru = Math.max(0, (Number(target.dogru) || 0) - (Number(r.dogru) || 0))
+      target.yanlis = Math.max(0, (Number(target.yanlis) || 0) - (Number(r.yanlis) || 0))
+      target.net = calculateNet(target.dogru, target.yanlis, props.profileId)
+    }
+  }
+  form.value.denemeler.splice(idx, 1)
+  form.value.deneme = form.value.denemeler.length > 0
+}
+
 async function handleSubmit() {
   saving.value = true
   saveNotice.value = ''
   rotaNotice.value = ''
   try {
-    const result = await emit('save', {
+    await emit('save', {
       profileId: props.profileId,
       entry: cloneEntry(form.value),
       summary: summary.value,
       onDone: (res) => {
-        saveNotice.value = 'Gün sonu kaydı başarıyla kaydedildi!'
+        saveNotice.value = 'Gün sonu kaydı başarıyla gönderildi!'
         if (res?.rotaResult?.message) {
           rotaNotice.value = res.rotaResult.message
         }
+        setTimeout(() => {
+          emit('close')
+        }, 900)
       },
     })
-    return result
   } finally {
     saving.value = false
   }
@@ -96,242 +213,388 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <div
-    class="rounded-3xl p-5 sm:p-6 border space-y-6 transition-all"
-    :class="[
-      isPastel
-        ? 'bg-white/95 border-amber-200 text-slate-800 shadow-lg'
-        : 'bg-slate-900/95 border-slate-700 text-slate-100 shadow-2xl'
-    ]"
-  >
-    <!-- Başlık -->
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <span
-          class="text-[11px] font-bold uppercase tracking-wider"
-          :class="isPastel ? 'text-amber-700' : 'text-sky-400'"
-        >
-          Gün Sonu Kayıt Formu ({{ END_OF_DAY_TIMES[profileId] }})
-        </span>
-        <h2 class="text-xl font-extrabold mt-0.5">Bugünü Kapat & Kaydet</h2>
-        <p class="text-xs opacity-75 mt-0.5">
-          {{ dateKey }} •
-          <span v-if="rotaBagli" class="font-semibold text-emerald-500">ROTA bağlı (ilk kelime/deyim aktarılır, tam liste Ritim’de saklanır)</span>
-          <span v-else>Bağımsız Ritim modu (ROTA’ya istek atılmaz)</span>
-        </p>
-      </div>
-      <button
-        type="button"
-        @click="emit('close')"
-        class="rounded-xl px-3 py-1.5 text-xs font-bold border cursor-pointer"
-        :class="isPastel ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-slate-800 border-slate-700 text-slate-200'"
-      >
-        Kapat
-      </button>
-    </div>
-
-    <form @submit.prevent="handleSubmit" class="space-y-6">
-      <!-- 1. Ders Bazlı Soru Girişi -->
-      <section class="space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-sm font-bold">1. Ders Bazlı Soru Girişi</h3>
-          <span class="text-xs font-bold tabular-nums opacity-85">
-            Toplam: {{ summary.toplam_cozulen }} Soru • {{ summary.toplam_dogru }} D • {{ summary.toplam_yanlis }} Y • {{ summary.toplam_net }} Net
-          </span>
+  <!-- Tam ekran MODAL (ROTA saati gelince zoraki açılır, veri gönderilmeden kapanmaz!) -->
+  <div class="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+    <div
+      class="w-full max-w-2xl rounded-3xl border shadow-2xl my-auto max-h-[94vh] overflow-y-auto"
+      style="background: #0a120f; border-color: rgba(52, 211, 153, 0.22); color: #ecfdf5;"
+    >
+      <!-- Üst Çubuk -->
+      <div class="sticky top-0 z-10 px-4 sm:px-6 pt-4 pb-3 border-b flex flex-wrap items-center justify-between gap-2" style="background: rgba(10, 18, 15, 0.96); border-color: rgba(255,255,255,0.08);">
+        <div class="flex items-center gap-2">
+          <!-- Sekme Anahtarı (Rota 1:1) -->
+          <button
+            type="button"
+            @click="activeTab = 'soru'"
+            class="px-3.5 py-2 rounded-full text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-1.5"
+            :style="activeTab === 'soru' ? 'background:#34d399;color:#052e16;' : 'background:#111c18;color:#cbd5e1;border:1px solid rgba(255,255,255,0.12);'"
+          >
+            <span>📝</span>
+            <span>Soru Çözümü</span>
+          </button>
+          <button
+            type="button"
+            @click="activeTab = 'deneme'"
+            class="px-3.5 py-2 rounded-full text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-1.5"
+            :style="activeTab === 'deneme' ? 'background:#34d399;color:#052e16;' : 'background:#111c18;color:#cbd5e1;border:1px solid rgba(255,255,255,0.12);'"
+          >
+            <span>📋</span>
+            <span>Deneme</span>
+            <span v-if="form.denemeler.length > 0" class="px-1.5 py-0.2 rounded-full text-[10px] bg-black/25">{{ form.denemeler.length }}</span>
+          </button>
         </div>
 
-        <div class="space-y-2.5">
-          <div
-            v-for="row in form.ders_kayitlari"
-            :key="row.ders"
-            class="rounded-2xl p-3 border"
-            :class="isPastel ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/60 border-slate-700/70'"
+        <div class="flex items-center gap-2">
+          <span
+            v-if="forced"
+            class="rounded-full px-3 py-1 text-[11px] font-bold"
+            style="background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4);"
           >
-            <div class="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center">
-              <div class="col-span-2 sm:col-span-4 text-sm font-bold">{{ row.ders }}</div>
+            Zorunlu ({{ END_OF_DAY_TIMES[profileId] }}<template v-if="deadlineLabel">–{{ deadlineLabel }}</template>)
+          </span>
+          <button
+            v-else
+            type="button"
+            @click="emit('close')"
+            class="rounded-full px-3 py-1.5 text-xs font-bold cursor-pointer"
+            style="background:#16241f;color:#e2e8f0;border:1px solid rgba(255,255,255,0.12);"
+          >
+            Kapat
+          </button>
+        </div>
+      </div>
 
-              <label class="sm:col-span-2 block">
-                <span class="text-[10px] opacity-65 block">Çözülen</span>
-                <input
-                  v-model.number="row.cozulen"
-                  type="number"
-                  min="0"
-                  class="w-full rounded-lg border px-2 py-1 text-xs tabular-nums"
-                  :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-600 text-white'"
-                />
-              </label>
+      <form @submit.prevent="handleSubmit" class="p-4 sm:p-6 space-y-5">
+        <!-- ================= DENEME SEKMESİ (Rota 1:1) ================= -->
+        <div v-if="activeTab === 'deneme'" class="space-y-4">
+          <div class="rounded-2xl p-4 border flex items-start justify-between gap-3" style="background:#0f1915;border-color:rgba(255,255,255,0.1);">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold flex items-center gap-2">
+                <span>Bugünün denemeleri</span>
+                <span class="px-2 py-0.5 rounded-full text-xs" style="background:#1d2f28;color:#6ee7b7;">{{ form.denemeler.length }}</span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-1">
+                Genel deneme veya birden fazla branş denemesi ekleyebilirsin. Sorular günlük toplamına otomatik eklenir.
+              </p>
+            </div>
+          </div>
 
-              <label class="sm:col-span-2 block">
-                <span class="text-[10px] opacity-65 block">Doğru</span>
-                <input
-                  v-model.number="row.dogru"
-                  type="number"
-                  min="0"
-                  @input="syncNet(row)"
-                  class="w-full rounded-lg border px-2 py-1 text-xs tabular-nums"
-                  :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-600 text-white'"
-                />
-              </label>
+          <!-- Eklenen denemeler -->
+          <div v-if="form.denemeler.length > 0" class="space-y-2.5">
+            <div
+              v-for="(ex, idx) in form.denemeler"
+              :key="ex.id"
+              class="rounded-2xl p-3.5 border flex items-center justify-between gap-3"
+              style="background:#0f1915;border-color:rgba(52,211,153,0.28);"
+            >
+              <div>
+                <div class="text-sm font-bold text-white">{{ ex.ad }}</div>
+                <div class="text-xs text-emerald-300 tabular-nums mt-0.5">
+                  {{ ex.toplamSoru }} Soru • {{ ex.toplamDogru }} D • {{ ex.toplamYanlis }} Y • <strong>{{ ex.toplamNet }} Net</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                @click="removeExam(idx)"
+                class="rounded-xl px-2.5 py-1 text-xs font-bold text-rose-300 bg-rose-500/15 border border-rose-400/30 cursor-pointer"
+              >
+                Sil
+              </button>
+            </div>
+          </div>
 
-              <label class="sm:col-span-2 block">
-                <span class="text-[10px] opacity-65 block">Yanlış</span>
-                <input
-                  v-model.number="row.yanlis"
-                  type="number"
-                  min="0"
-                  @input="syncNet(row)"
-                  class="w-full rounded-lg border px-2 py-1 text-xs tabular-nums"
-                  :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-600 text-white'"
-                />
-              </label>
+          <!-- Boş durum (Rota 1:1) -->
+          <div
+            v-else-if="!examFormOpen"
+            class="rounded-2xl p-8 border border-dashed text-center space-y-2"
+            style="background:#0d1512;border-color:rgba(255,255,255,0.14);"
+          >
+            <div class="text-3xl">📋</div>
+            <p class="text-sm font-bold text-white">Bugün henüz deneme eklemedin.</p>
+            <p class="text-xs text-slate-400 max-w-xs mx-auto">
+              Genel deneme veya branş denemesi ekleyerek net gelişimini takip edebilirsin.
+            </p>
+          </div>
 
-              <div class="sm:col-span-2 text-right">
-                <span class="text-[10px] opacity-65 block">Net</span>
-                <span class="text-sm font-extrabold tabular-nums">{{ row.net }}</span>
+          <!-- Deneme ekleme alt formu -->
+          <div
+            v-if="examFormOpen"
+            class="rounded-2xl p-4 border space-y-3"
+            style="background:#0f1915;border-color:rgba(52,211,153,0.35);"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-emerald-300 uppercase tracking-wider">
+                {{ examType === 'genel' ? 'Genel Deneme Ekle' : 'Branş Denemesi Ekle' }}
+              </span>
+              <button type="button" @click="examFormOpen = false" class="text-xs text-slate-400 underline cursor-pointer">İptal</button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                v-model="examName"
+                type="text"
+                placeholder="Deneme adı (ör. Özdebir LGS-1)"
+                class="rounded-xl px-3 py-2 text-xs text-white border outline-none"
+                style="background:#0a120f;border-color:rgba(255,255,255,0.16);"
+              />
+              <select
+                v-if="examType === 'brans'"
+                v-model="examBranchSubject"
+                @change="onBranchChange"
+                class="rounded-xl px-3 py-2 text-xs text-white border outline-none"
+                style="background:#0a120f;border-color:rgba(255,255,255,0.16);"
+              >
+                <option v-for="r in form.ders_kayitlari" :key="r.ders" :value="r.ders">{{ r.ders }}</option>
+              </select>
+            </div>
+
+            <div class="space-y-1.5">
+              <div
+                v-for="row in examRows"
+                :key="row.ders"
+                class="grid grid-cols-4 gap-2 items-center text-xs"
+              >
+                <span class="font-semibold text-slate-200 truncate">{{ shortSubjectName(row.ders) }}</span>
+                <input v-model.number="row.cozulen" type="number" min="0" placeholder="Soru" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
+                <input v-model.number="row.dogru" type="number" min="0" placeholder="Doğru" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
+                <input v-model.number="row.yanlis" type="number" min="0" placeholder="Yanlış" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
               </div>
             </div>
 
-            <!-- Konu Tekrarı Uyarısı -->
-            <div
-              v-if="getTopicReviewWarning(row, profileId)"
-              class="mt-2 rounded-xl px-3 py-1.5 text-xs font-semibold"
-              :class="[
-                getTopicReviewWarning(row, profileId).level === 'critical'
-                  ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                  : isPastel
-                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
-              ]"
+            <button
+              type="button"
+              @click="addExamToDay"
+              class="w-full rounded-xl py-2.5 text-xs font-extrabold cursor-pointer"
+              style="background:#34d399;color:#052e16;"
             >
-              ⚠️ {{ getTopicReviewWarning(row, profileId).message }}
-            </div>
+              Denemeyi Bugüne Ekle ✓
+            </button>
+          </div>
+
+          <!-- Alt iki buton (Rota 1:1) -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              @click="openExamForm('genel')"
+              class="rounded-2xl py-3 text-sm font-extrabold transition cursor-pointer"
+              style="background:#34d399;color:#052e16;"
+            >
+              + Genel Deneme Ekle
+            </button>
+            <button
+              type="button"
+              @click="openExamForm('brans')"
+              class="rounded-2xl py-3 text-sm font-bold transition cursor-pointer border"
+              style="background:#0f1915;color:#ecfdf5;border-color:rgba(255,255,255,0.16);"
+            >
+              + Branş Denemesi Ekle
+            </button>
           </div>
         </div>
-      </section>
 
-      <!-- 2. Kitap Okuma -->
-      <section class="space-y-2.5">
-        <h3 class="text-sm font-bold">2. Kitap Okuma</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <label class="sm:col-span-2 block">
-            <span class="text-xs opacity-75">Kitap Adı</span>
-            <input
-              v-model="form.kitap_adi"
-              type="text"
-              placeholder="Bugün okuduğun kitabın adı"
-              class="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-              :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'"
-            />
-          </label>
-          <label class="block">
-            <span class="text-xs opacity-75">Okunan Sayfa</span>
+        <!-- ================= SORU ÇÖZÜMÜ SEKMESİ (Rota 1:1) ================= -->
+        <div v-else class="space-y-5">
+          <!-- Ders Tablosu (Rota 1:1 renkli noktalar) -->
+          <div class="rounded-2xl border overflow-hidden" style="background:#0d1613;border-color:rgba(255,255,255,0.14);">
+            <div class="grid grid-cols-12 px-4 py-2.5 text-[11px] font-bold tracking-wider uppercase text-slate-400 border-b" style="border-color:rgba(255,255,255,0.08);">
+              <div class="col-span-5"></div>
+              <div class="col-span-2 text-center">SORU</div>
+              <div class="col-span-2 text-center">DOĞRU</div>
+              <div class="col-span-2 text-center">YANLIŞ</div>
+              <div class="col-span-1 text-right">NET</div>
+            </div>
+
+            <div
+              v-for="row in form.ders_kayitlari"
+              :key="row.ders"
+              class="border-b last:border-b-0 px-4 py-2.5"
+              style="border-color:rgba(255,255,255,0.07);"
+            >
+              <div class="grid grid-cols-12 gap-1.5 items-center">
+                <div class="col-span-5 flex items-center gap-2 text-sm font-bold text-white">
+                  <span
+                    class="w-2.5 h-2.5 rounded-full shrink-0"
+                    :style="{ background: SUBJECT_DOT_COLORS[row.ders] || '#34d399' }"
+                  />
+                  <span class="truncate">{{ shortSubjectName(row.ders) }}</span>
+                </div>
+                <div class="col-span-2">
+                  <input v-model.number="row.cozulen" type="number" min="0" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                </div>
+                <div class="col-span-2">
+                  <input v-model.number="row.dogru" type="number" min="0" @input="syncNet(row)" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                </div>
+                <div class="col-span-2">
+                  <input v-model.number="row.yanlis" type="number" min="0" @input="syncNet(row)" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                </div>
+                <div class="col-span-1 text-right text-xs font-extrabold text-emerald-300 tabular-nums">
+                  {{ row.net }}
+                </div>
+              </div>
+
+              <div
+                v-if="getTopicReviewWarning(row, profileId)"
+                class="mt-1.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold"
+                :class="getTopicReviewWarning(row, profileId).level === 'critical' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-200'"
+              >
+                ⚠️ {{ getTopicReviewWarning(row, profileId).message }}
+              </div>
+            </div>
+          </div>
+
+          <div class="text-right text-xs font-bold text-emerald-300 tabular-nums -mt-3">
+            Toplam: {{ summary.toplam_cozulen }} Soru • {{ summary.toplam_dogru }} D • {{ summary.toplam_yanlis }} Y • {{ summary.toplam_net }} Net
+          </div>
+
+          <!-- Kaç sayfa kitap okudun? (Rota 1:1) -->
+          <div class="space-y-2">
+            <label class="block text-sm font-semibold text-slate-200">Kaç sayfa kitap okudun?</label>
             <input
               v-model.number="form.kitap_sayfa"
               type="number"
               min="0"
-              class="mt-1 w-full rounded-xl border px-3 py-2 text-sm tabular-nums"
-              :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'"
+              class="w-full rounded-xl px-4 py-2.5 text-sm text-white tabular-nums border outline-none focus:border-emerald-400"
+              style="background:#0d1613;border-color:rgba(255,255,255,0.14);"
             />
-          </label>
-        </div>
-      </section>
-
-      <!-- 3. Çoklu Kelime & Atasözü/Deyim -->
-      <section class="space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-sm font-bold">3. Kelime & Atasözü / Deyim Defteri</h3>
-          <span class="text-[11px] opacity-65">Birden fazla ekleyebilirsin; ilk kayıt ROTA’ya aktarılır.</span>
-        </div>
-
-        <!-- Türkçe Kelimeler -->
-        <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold opacity-85">Türkçe Kelimeler</span>
-            <button type="button" @click="addRow('tr_kelimeler')" class="text-xs font-bold underline cursor-pointer">+ Kelime Ekle</button>
           </div>
-          <div v-for="(item, idx) in form.tr_kelimeler" :key="`tr-${idx}`" class="flex gap-2">
-            <input v-model="item.kelime" placeholder="Kelime" class="w-1/3 rounded-xl border px-2.5 py-1.5 text-xs" :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'" />
-            <input v-model="item.anlam" placeholder="Anlamı" class="flex-1 rounded-xl border px-2.5 py-1.5 text-xs" :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'" />
-            <button v-if="form.tr_kelimeler.length > 1" type="button" @click="removeRow('tr_kelimeler', idx)" class="px-2 text-xs text-rose-500 cursor-pointer">✕</button>
+
+          <!-- Kitabın bitti mi? (Rota 1:1 Evet/Hayır pill) -->
+          <div class="space-y-2">
+            <p class="text-sm font-bold text-white">Kitabın bitti mi?</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                @click="form.kitap_bitti = true"
+                class="px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer"
+                :style="form.kitap_bitti ? 'background:#34d399;color:#052e16;' : 'background:#111c18;color:#cbd5e1;border:1px solid rgba(255,255,255,0.16);'"
+              >
+                Evet
+              </button>
+              <button
+                type="button"
+                @click="form.kitap_bitti = false"
+                class="px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer"
+                :style="!form.kitap_bitti ? 'background:#34d399;color:#052e16;' : 'background:#111c18;color:#cbd5e1;border:1px solid rgba(255,255,255,0.16);'"
+              >
+                Hayır
+              </button>
+              <input
+                v-model="form.kitap_adi"
+                type="text"
+                placeholder="Kitap adı (opsiyonel)"
+                class="flex-1 min-w-[160px] rounded-xl px-3 py-1.5 text-xs text-white border outline-none focus:border-emerald-400"
+                style="background:#0d1613;border-color:rgba(255,255,255,0.14);"
+              />
+            </div>
+          </div>
+
+          <!-- Öğrendiğin 1. yeni kelime ve anlamı nedir? (Rota 1:1 + çoklu) -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-sm font-bold text-white">Öğrendiğin 1. yeni kelime ve anlamı nedir?</p>
+              <button type="button" @click="addRow('tr_kelimeler')" class="text-[11px] font-bold text-emerald-300 underline cursor-pointer">+ Kelime ekle</button>
+            </div>
+            <div v-for="(item, idx) in form.tr_kelimeler" :key="`tr-${idx}`" class="flex gap-2">
+              <input v-model="item.kelime" placeholder="Kelime" class="w-1/2 rounded-xl px-3.5 py-2.5 text-xs text-white border outline-none focus:border-emerald-400" style="background:#0d1613;border-color:rgba(255,255,255,0.14);" />
+              <input v-model="item.anlam" placeholder="Anlamı" class="w-1/2 rounded-xl px-3.5 py-2.5 text-xs text-white border outline-none focus:border-emerald-400" style="background:#0d1613;border-color:rgba(255,255,255,0.14);" />
+              <button v-if="form.tr_kelimeler.length > 1" type="button" @click="removeRow('tr_kelimeler', idx)" class="px-2 text-rose-400 cursor-pointer">✕</button>
+            </div>
+          </div>
+
+          <!-- What is the English word learned today and its meaning? (Rota 1:1 + çoklu) -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-sm font-bold text-white">What is the English word learned today and its meaning?</p>
+              <button type="button" @click="addRow('ing_kelimeler')" class="text-[11px] font-bold text-emerald-300 underline cursor-pointer">+ Add word</button>
+            </div>
+            <div v-for="(item, idx) in form.ing_kelimeler" :key="`ing-${idx}`" class="flex gap-2">
+              <input v-model="item.kelime" placeholder="Word" class="w-1/2 rounded-xl px-3.5 py-2.5 text-xs text-white border outline-none focus:border-emerald-400" style="background:#0d1613;border-color:rgba(255,255,255,0.14);" />
+              <input v-model="item.anlam" placeholder="Meaning" class="w-1/2 rounded-xl px-3.5 py-2.5 text-xs text-white border outline-none focus:border-emerald-400" style="background:#0d1613;border-color:rgba(255,255,255,0.14);" />
+              <button v-if="form.ing_kelimeler.length > 1" type="button" @click="removeRow('ing_kelimeler', idx)" class="px-2 text-rose-400 cursor-pointer">✕</button>
+            </div>
+          </div>
+
+          <!-- Öğrendiğin yeni deyim ve anlamı nedir? (Rota 1:1 + çoklu) -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-sm font-bold text-white">Öğrendiğin yeni deyim ve anlamı nedir?</p>
+              <button type="button" @click="addRow('atasozu_deyimler')" class="text-[11px] font-bold text-emerald-300 underline cursor-pointer">+ Deyim/atasözü ekle</button>
+            </div>
+            <div v-for="(item, idx) in form.atasozu_deyimler" :key="`ad-${idx}`" class="flex gap-2">
+              <input v-model="item.ifade" placeholder="Deyim" class="w-1/2 rounded-xl px-3.5 py-2.5 text-xs text-white border outline-none focus:border-emerald-400" style="background:#0d1613;border-color:rgba(255,255,255,0.14);" />
+              <input v-model="item.anlam" placeholder="Anlamı" class="w-1/2 rounded-xl px-3.5 py-2.5 text-xs text-white border outline-none focus:border-emerald-400" style="background:#0d1613;border-color:rgba(255,255,255,0.14);" />
+              <button v-if="form.atasozu_deyimler.length > 1" type="button" @click="removeRow('atasozu_deyimler', idx)" class="px-2 text-rose-400 cursor-pointer">✕</button>
+            </div>
+          </div>
+
+          <!-- Bugün senin için ne kadar verimliydi? (Rota 1:1) -->
+          <div class="space-y-2">
+            <p class="text-sm font-bold text-white">Bugün senin için ne kadar verimliydi?</p>
+            <div class="grid grid-cols-5 gap-2">
+              <button
+                v-for="opt in VERIM_OPTIONS"
+                :key="opt.value"
+                type="button"
+                @click="form.verim = opt.value"
+                class="rounded-2xl py-2.5 px-1 text-center border transition cursor-pointer"
+                :style="form.verim === opt.value ? 'background:rgba(52,211,153,0.18);border-color:#34d399;color:#ffffff;' : 'background:#0d1613;border-color:rgba(255,255,255,0.14);color:#cbd5e1;'"
+              >
+                <div class="text-xl">{{ opt.emoji }}</div>
+                <div class="text-[11px] font-semibold mt-0.5">{{ opt.label }}</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Gününden bahseder misin? (Rota 1:1) -->
+          <div class="space-y-2">
+            <label class="block text-sm text-slate-300">Gününden bahseder misin?</label>
+            <textarea
+              v-model="form.gun_notu"
+              rows="3"
+              placeholder="Bugün nasıl geçti?"
+              class="w-full rounded-2xl px-4 py-3 text-xs text-white border outline-none focus:border-emerald-400"
+              style="background:#0d1613;border-color:rgba(255,255,255,0.14);"
+            />
+          </div>
+
+          <!-- Yatma Hazırlığı Onayları -->
+          <div class="grid grid-cols-3 gap-2">
+            <label class="flex items-center gap-2 rounded-xl px-2.5 py-2 border text-[11px] font-semibold cursor-pointer" style="background:#0d1613;border-color:rgba(255,255,255,0.14);">
+              <input v-model="form.yatma_onaylari.el_yuz" type="checkbox" class="accent-emerald-400" />
+              <span>El-yüz</span>
+            </label>
+            <label class="flex items-center gap-2 rounded-xl px-2.5 py-2 border text-[11px] font-semibold cursor-pointer" style="background:#0d1613;border-color:rgba(255,255,255,0.14);">
+              <input v-model="form.yatma_onaylari.dis" type="checkbox" class="accent-emerald-400" />
+              <span>Diş</span>
+            </label>
+            <label class="flex items-center gap-2 rounded-xl px-2.5 py-2 border text-[11px] font-semibold cursor-pointer" style="background:#0d1613;border-color:rgba(255,255,255,0.14);">
+              <input v-model="form.yatma_onaylari.canta_oda" type="checkbox" class="accent-emerald-400" />
+              <span>Çanta/Oda</span>
+            </label>
           </div>
         </div>
 
-        <!-- İngilizce Kelimeler -->
-        <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold opacity-85">İngilizce Kelimeler</span>
-            <button type="button" @click="addRow('ing_kelimeler')" class="text-xs font-bold underline cursor-pointer">+ Kelime Ekle</button>
-          </div>
-          <div v-for="(item, idx) in form.ing_kelimeler" :key="`ing-${idx}`" class="flex gap-2">
-            <input v-model="item.kelime" placeholder="Word" class="w-1/3 rounded-xl border px-2.5 py-1.5 text-xs" :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'" />
-            <input v-model="item.anlam" placeholder="Türkçe anlamı" class="flex-1 rounded-xl border px-2.5 py-1.5 text-xs" :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'" />
-            <button v-if="form.ing_kelimeler.length > 1" type="button" @click="removeRow('ing_kelimeler', idx)" class="px-2 text-xs text-rose-500 cursor-pointer">✕</button>
-          </div>
+        <!-- Bildirimler -->
+        <div v-if="saveNotice" class="rounded-2xl px-4 py-2.5 text-xs font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">
+          ✓ {{ saveNotice }}
+          <span v-if="rotaNotice" class="block font-normal opacity-90 mt-0.5">{{ rotaNotice }}</span>
         </div>
 
-        <!-- Atasözü / Deyim -->
-        <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold opacity-85">Atasözü / Deyim</span>
-            <button type="button" @click="addRow('atasozu_deyimler')" class="text-xs font-bold underline cursor-pointer">+ Ekle</button>
-          </div>
-          <div v-for="(item, idx) in form.atasozu_deyimler" :key="`ad-${idx}`" class="flex flex-wrap sm:flex-nowrap gap-2">
-            <select v-model="item.tur" class="rounded-xl border px-2 py-1.5 text-xs" :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'">
-              <option value="atasozu">Atasözü</option>
-              <option value="deyim">Deyim</option>
-            </select>
-            <input v-model="item.ifade" placeholder="Atasözü veya deyim" class="w-full sm:w-1/3 rounded-xl border px-2.5 py-1.5 text-xs" :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'" />
-            <input v-model="item.anlam" placeholder="Anlamı" class="flex-1 rounded-xl border px-2.5 py-1.5 text-xs" :class="isPastel ? 'bg-white border-slate-300' : 'bg-slate-800 border-slate-600 text-white'" />
-            <button v-if="form.atasozu_deyimler.length > 1" type="button" @click="removeRow('atasozu_deyimler', idx)" class="px-2 text-xs text-rose-500 cursor-pointer">✕</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- 4. Yatma Hazırlığı Onayları -->
-      <section class="space-y-2.5">
-        <h3 class="text-sm font-bold">4. Yatma Hazırlığı Onayları</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <label
-            class="flex items-center gap-2.5 rounded-2xl p-3 border cursor-pointer"
-            :class="isPastel ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/70 border-slate-700'"
-          >
-            <input v-model="form.yatma_onaylari.el_yuz" type="checkbox" class="w-4 h-4 accent-emerald-500" />
-            <span class="text-xs font-semibold">El-yüz yıkama</span>
-          </label>
-          <label
-            class="flex items-center gap-2.5 rounded-2xl p-3 border cursor-pointer"
-            :class="isPastel ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/70 border-slate-700'"
-          >
-            <input v-model="form.yatma_onaylari.dis" type="checkbox" class="w-4 h-4 accent-emerald-500" />
-            <span class="text-xs font-semibold">Diş fırçalama</span>
-          </label>
-          <label
-            class="flex items-center gap-2.5 rounded-2xl p-3 border cursor-pointer"
-            :class="isPastel ? 'bg-slate-50 border-slate-200' : 'bg-slate-800/70 border-slate-700'"
-          >
-            <input v-model="form.yatma_onaylari.canta_oda" type="checkbox" class="w-4 h-4 accent-emerald-500" />
-            <span class="text-xs font-semibold">Çanta / Oda düzeni</span>
-          </label>
-        </div>
-      </section>
-
-      <!-- Kaydet & Bildirimler -->
-      <div v-if="saveNotice" class="rounded-2xl px-4 py-2.5 text-xs font-bold bg-emerald-500/20 text-emerald-500 border border-emerald-500/30">
-        ✓ {{ saveNotice }}
-        <span v-if="rotaNotice" class="block font-normal opacity-90 mt-0.5">{{ rotaNotice }}</span>
-      </div>
-
-      <div class="flex justify-end gap-2">
+        <!-- Kaydet Butonu -->
         <button
           type="submit"
           :disabled="saving"
-          class="inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-extrabold transition cursor-pointer disabled:opacity-50"
-          :class="isPastel ? 'bg-amber-400 hover:bg-amber-500 text-slate-900' : 'bg-sky-400 hover:bg-sky-300 text-slate-950'"
+          class="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-extrabold transition cursor-pointer disabled:opacity-50"
+          style="background:#34d399;color:#052e16;"
         >
-          <Icons name="check" :size="16" />
-          <span>{{ saving ? 'Kaydediliyor...' : 'Gün Sonu Kaydını Tamamla' }}</span>
+          <Icons name="check" :size="18" />
+          <span>{{ saving ? 'Gönderiliyor...' : 'Gün Sonu Kaydını Gönder & Kapat' }}</span>
         </button>
-      </div>
-    </form>
+
+        <p class="text-[11px] text-center text-slate-400">
+          {{ rotaBagli ? 'ROTA bağlı: İlk girilen kelime/deyim ve tüm ders verileri oku-birleştir-yaz ile aktarılır.' : 'ROTA bağlı değil: Kayıt yalnızca Ritim/Supabase üzerinde saklanır.' }}
+        </p>
+      </form>
+    </div>
   </div>
 </template>

@@ -5,7 +5,7 @@ import { useWakeLock } from '../composables/useWakeLock.js'
 import { useAudioAlerts } from '../composables/useAudioAlerts.js'
 import { DAY_NAMES, COMMON_RULES } from '../data/seedSchedule.js'
 import { applyLittleOneBuffer, resolveActiveBlock } from '../utils/timeEngine.js'
-import { isEndOfDayTime, END_OF_DAY_TIMES } from '../utils/endOfDayLogic.js'
+import { getEndOfDayWindowState, END_OF_DAY_TIMES } from '../utils/endOfDayLogic.js'
 import { getFiveMinTransitionWarning } from '../utils/flexibilityEngine.js'
 import { jsDayToGunNo } from '../utils/scheduleMapper.js'
 import {
@@ -148,10 +148,20 @@ const rewardValue = computed(() =>
   props.profileId === 'grade7' ? state.rewards.grade7.xp : state.rewards.grade3.stars
 )
 
-// Gün Sonu Formu (3. Sınıf: 20:30, 7. Sınıf: 22:05)
+// Gün Sonu Formu (3. Sınıf: 20:30, 7. Sınıf: 22:05) — ROTA saati gelince zorunlu modal açılır!
 const showEndOfDay = ref(false)
-const endOfDayReady = computed(() => isEndOfDayTime(nowMinutes.value, props.profileId))
 const currentEndOfDayEntry = computed(() => getEndOfDayEntry(props.profileId, todayKey.value))
+const isEndOfDaySubmitted = computed(() => Boolean(currentEndOfDayEntry.value))
+const endOfDayWindowState = computed(() =>
+  getEndOfDayWindowState({
+    nowMinutes: nowMinutes.value,
+    profileId: props.profileId,
+    bedtime: bedtimeStr.value,
+    isSubmitted: isEndOfDaySubmitted.value,
+  })
+)
+const isEndOfDayForced = computed(() => endOfDayWindowState.value === 'forced')
+const isEndOfDayExpired = computed(() => endOfDayWindowState.value === 'expired')
 const isRotaConnected = computed(() => Boolean(state.rotaBridge?.[props.profileId]?.rotaBagli))
 
 async function handleSaveEndOfDay({ profileId, entry, summary, onDone }) {
@@ -463,37 +473,41 @@ function testChime() {
         </p>
       </div>
 
-      <!-- Gün Sonu Formu Otomatik Bildirim Bandı (20:30 / 22:05) -->
+      <!-- Süre Dolmuş — Veri Girilmedi Uyarısı -->
       <div
-        v-if="(endOfDayReady || showEndOfDay) && !showEndOfDay"
-        class="rounded-2xl px-4 py-3.5 border flex flex-wrap items-center justify-between gap-3"
-        :class="isPastel && !quietModeActive ? 'bg-amber-100/90 border-amber-300 text-amber-900' : 'bg-sky-500/15 border-sky-400/40 text-sky-200'"
+        v-if="isEndOfDayExpired"
+        class="rounded-2xl px-4 py-3.5 border bg-rose-500/20 border-rose-400/45 text-rose-200 flex flex-wrap items-center justify-between gap-3"
       >
         <div>
-          <p class="text-sm font-bold">Gün Sonu Zamanı ({{ END_OF_DAY_TIMES[profileId] }})</p>
-          <p class="text-xs opacity-85">Ders bazlı soru/net, kitap, kelimeler ve yatma onaylarını kaydet.</p>
+          <p class="text-sm font-bold">⏰ Süre dolmuş — veri girilmedi</p>
+          <p class="text-xs opacity-90">
+            Gün sonu ROTA penceresi ({{ END_OF_DAY_TIMES[profileId] }}–{{ bedtimeStr }}) sona erdi ve bugünün verisi kaydedilmedi.
+          </p>
         </div>
-        <button
-          type="button"
-          @click="showEndOfDay = true"
-          class="rounded-xl px-4 py-2 text-xs font-extrabold transition cursor-pointer"
-          :class="isPastel && !quietModeActive ? 'bg-amber-400 text-slate-900' : 'bg-sky-400 text-slate-950'"
-        >
-          Gün Sonu Formunu Aç
-        </button>
       </div>
 
-      <!-- Gün Sonu Kayıt Formu -->
+      <!-- Gün Sonu Gönderildi Rozeti -->
+      <div
+        v-else-if="isEndOfDaySubmitted && !showEndOfDay"
+        class="rounded-2xl px-4 py-2.5 border bg-emerald-500/15 border-emerald-400/35 text-emerald-300 flex items-center justify-between gap-2 text-xs font-bold"
+      >
+        <span>✓ Bugünün gün sonu ROTA kaydı tamamlandı.</span>
+        <button type="button" @click="showEndOfDay = true" class="underline cursor-pointer">Görüntüle / Güncelle</button>
+      </div>
+
+      <!-- Gün Sonu Kayıt Formu (ROTA saati gelince zorunlu modal — veri gönderilmeden kapanmaz!) -->
       <EndOfDayForm
-        v-if="showEndOfDay"
+        v-if="isEndOfDayForced || showEndOfDay"
         :profile-id="props.profileId"
         :date-key="todayKey"
         :initial-entry="currentEndOfDayEntry"
         :rota-bagli="isRotaConnected"
-        :theme="profile.theme"
+        :theme="effectiveTheme"
         :is-quiet="quietModeActive"
+        :forced="isEndOfDayForced"
+        :deadline-label="bedtimeStr"
         @save="handleSaveEndOfDay"
-        @close="showEndOfDay = false"
+        @close="!isEndOfDayForced && (showEndOfDay = false)"
       />
 
       <!-- Ana 2 Sütunlu Grid -->
