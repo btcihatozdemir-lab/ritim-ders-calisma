@@ -13,8 +13,20 @@
     <link rel="apple-touch-icon" href="./icon.svg" />
     <title>Ritim — Aile Ders & Odak Kokpiti</title>
   </head>
-  <body>
+  <body style="background:#0b1120;color:#f1f5f9;">
     <div id="app"></div>
+    <script>
+      window.addEventListener('error', function (e) {
+        var app = document.getElementById('app');
+        if (app && app.children.length === 0) {
+          app.innerHTML = '<div style="padding:24px;font-family:sans-serif;color:#fca5a5;">' +
+            '<h2>Ritim başlatılamadı</h2>' +
+            '<p style="font-size:13px;">' + (e.message || 'Bilinmeyen hata') + '</p>' +
+            '<button onclick="localStorage.clear();caches&&caches.keys().then(function(k){k.forEach(function(n){caches.delete(n)})});location.reload();" style="padding:10px 16px;border-radius:10px;border:0;background:#38bdf8;color:#0f172a;font-weight:bold;">Önbelleği Temizle & Yenile</button>' +
+            '</div>';
+        }
+      });
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
