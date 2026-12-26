@@ -77,74 +77,47 @@ export async function requestAiScheduleFromEdge(prompt) {
 }
 
 /**
+ * Güvenli sunucu tarafı senkronizasyon köprüsü (`ritim-sync` Edge Function).
+ * Student iPad (iOS 15.8) ve Ebeveyn telefonu dahil tüm cihazlarda RLS/anon
+ * hatası olmadan çalışır; `service_role` yalnızca sunucuda kalır.
+ */
+async function invokeRitimSync(action, payload = {}, aileId = configuredFamilyId) {
+  const client = getSupabaseClient()
+  if (!isSupabaseConfigured || !client || !aileId) return null
+  const { data, error } = await client.functions.invoke('ritim-sync', {
+    body: { aileId, action, payload },
+  })
+  if (error) {
+    throw new Error(error.message || `ritim-sync(${action}) hatası.`)
+  }
+  if (data?.ok === false) {
+    throw new Error(data.error || `ritim-sync(${action}) başarısız.`)
+  }
+  return data
+}
+
+/**
  * Aileye ait profilleri, aile_durum kaydını, program bloklarını ve bugünün görevlerini çeker.
  */
 export async function fetchFamilySnapshot(aileId = configuredFamilyId, dateKey = getDateKey()) {
-  const client = getSupabaseClient()
-  if (!client || !aileId) return null
-
-  const [{ data: profiller, error: pErr }, { data: durum, error: dErr }] = await Promise.all([
-    client.from('profiller').select('*').eq('aile_id', aileId).order('sinif', { ascending: false }),
-    client.from('aile_durum').select('*').eq('aile_id', aileId).maybeSingle(),
-  ])
-
-  if (pErr) throw pErr
-  if (dErr) throw dErr
-
-  const profileIds = (profiller || []).map((p) => p.id)
-  let bloklar = []
-  let gorevler = []
-
-  if (profileIds.length > 0) {
-    const [bRes, gRes] = await Promise.all([
-      client
-        .from('program_bloklari')
-        .select('*')
-        .in('profil_id', profileIds)
-        .order('gun_no', { ascending: true })
-        .order('sira', { ascending: true }),
-      client
-        .from('gunluk_gorevler')
-        .select('*')
-        .in('profil_id', profileIds)
-        .eq('tarih', dateKey),
-    ])
-    if (bRes.error) throw bRes.error
-    if (gRes.error) throw gRes.error
-    bloklar = bRes.data || []
-    gorevler = gRes.data || []
-  }
-
+  if (!isSupabaseConfigured || !aileId) return null
+  const data = await invokeRitimSync('snapshot', { dateKey }, aileId)
+  if (!data) return null
   return {
-    profiller: profiller || [],
-    aileDurum: durum || null,
-    programBloklari: bloklar,
-    gunlukGorevler: gorevler,
+    profiller: data.profiller || [],
+    aileDurum: data.aileDurum || null,
+    programBloklari: data.programBloklari || [],
+    gunlukGorevler: data.gunlukGorevler || [],
+    gunlukIstisnalar: data.gunlukIstisnalar || [],
   }
 }
 
 /**
- * +20 dk Tampon durumunu aile_durum tablosuna yazar (Realtime ile tüm cihazlara yayılır).
+ * +20 dk Tampon durumunu aile_durum tablosuna yazar.
  */
 export async function pushBufferState(aileId, tamponDk, dateKey = getDateKey()) {
-  const client = getSupabaseClient()
-  if (!client || !aileId) return null
-
-  const { data, error } = await client
-    .from('aile_durum')
-    .upsert({
-      aile_id: aileId,
-      tampon_dk: tamponDk,
-      tampon_tarih: dateKey,
-      sessiz_bas: '20:00',
-      sessiz_bit: '20:30',
-      guncellendi_at: new Date().toISOString(),
-    })
-    .select()
-    .single()
-
-  if (error) throw error
-  return data
+  if (!isSupabaseConfigured || !aileId) return null
+  return invokeRitimSync('update-buffer', { tamponDk, dateKey }, aileId)
 }
 
 /**
@@ -159,33 +132,16 @@ export async function pushTaskCompletion({
   profileMod = 'lgs',
   newRewardTotal = null,
 }) {
-  const client = getSupabaseClient()
-  if (!client || !profilId || !blokId) return null
-
-  const { data, error } = await client
-    .from('gunluk_gorevler')
-    .upsert(
-      {
-        profil_id: profilId,
-        tarih,
-        blok_id: blokId,
-        tamamlandi,
-        xp_kazanim: tamamlandi ? xpKazanim : 0,
-        tamamlanma_at: tamamlandi ? new Date().toISOString() : null,
-      },
-      { onConflict: 'profil_id,tarih,blok_id' }
-    )
-    .select()
-    .single()
-
-  if (error) throw error
-
-  if (typeof newRewardTotal === 'number') {
-    const patch = profileMod === 'ilkokul' ? { yildiz: newRewardTotal } : { xp: newRewardTotal }
-    await client.from('profiller').update(patch).eq('id', profilId)
-  }
-
-  return data
+  if (!isSupabaseConfigured || !profilId || !blokId) return null
+  return invokeRitimSync('upsert-task', {
+    profilId,
+    blokId,
+    tamamlandi,
+    xpKazanim,
+    tarih,
+    profileMod,
+    newRewardTotal,
+  })
 }
 
 /**
@@ -269,95 +225,37 @@ export async function replaceScheduleFromAi(profilId, aiBlocks, targetGunNos = n
  * Gün Sonu formunu Supabase `gun_sonu_kayitlari` tablosuna tam liste olarak kaydeder.
  */
 export async function pushEndOfDayEntry(profilId, entry, summary, dateKey = getDateKey()) {
-  const client = getSupabaseClient()
-  if (!client || !profilId) return null
-
-  const { data, error } = await client
-    .from('gun_sonu_kayitlari')
-    .upsert(
-      {
-        profil_id: profilId,
-        tarih: dateKey,
-        ders_kayitlari: entry.ders_kayitlari || [],
-        toplam_cozulen: summary.toplam_cozulen || 0,
-        toplam_dogru: summary.toplam_dogru || 0,
-        toplam_yanlis: summary.toplam_yanlis || 0,
-        toplam_net: summary.toplam_net || 0,
-        kitap_adi: entry.kitap_adi || '',
-        kitap_sayfa: Number(entry.kitap_sayfa || 0),
-        tr_kelimeler: entry.tr_kelimeler || [],
-        ing_kelimeler: entry.ing_kelimeler || [],
-        atasozu_deyimler: entry.atasozu_deyimler || [],
-        yatma_onaylari: entry.yatma_onaylari || { el_yuz: false, dis: false, canta_oda: false },
-        rota_aktarildi: Boolean(entry.rota_aktarildi),
-        rota_aktarim_at: entry.rota_aktarim_at || null,
-      },
-      { onConflict: 'profil_id,tarih' }
-    )
-    .select()
-    .single()
-
-  if (error) throw error
-  return data
+  if (!isSupabaseConfigured || !profilId) return null
+  return invokeRitimSync('upsert-end-of-day', { profilId, dateKey, entry, summary })
 }
 
 /**
  * Profilin ROTA bağlantı durumunu (`rota_bagli`) Supabase `profiller` tablosunda günceller.
  */
 export async function pushRotaBagliStatus(profilId, rotaBagli) {
-  const client = getSupabaseClient()
-  if (!client || !profilId) return null
-  const { error } = await client
-    .from('profiller')
-    .update({ rota_bagli: Boolean(rotaBagli) })
-    .eq('id', profilId)
-  if (error) throw error
-  return true
+  if (!isSupabaseConfigured || !profilId) return null
+  return invokeRitimSync('update-rota-bagli', { profilId, rotaBagli: Boolean(rotaBagli) })
 }
 
 /**
  * Canlı "Çalışıyor" ve sessiz "Takıldım / Kontrol Bekliyorum" durumunu Supabase'e yazar.
- * Realtime üzerinden ebeveyn ve çocuk cihazları arasında çift taraflı senkronize edilir.
  */
 export async function pushLiveStatus(profilId, patch = {}) {
-  const client = getSupabaseClient()
-  if (!client || !profilId) return null
-  const dbPatch = {}
-  if ('working' in patch) dbPatch.calisiyor = Boolean(patch.working)
-  if ('helpRequested' in patch) dbPatch.yardim_istegi = Boolean(patch.helpRequested)
-  if ('helpNote' in patch) dbPatch.yardim_notu = String(patch.helpNote || '')
-  if ('helpAt' in patch) dbPatch.yardim_zamani = patch.helpAt || null
-
-  const { error } = await client
-    .from('profiller')
-    .update(dbPatch)
-    .eq('id', profilId)
-  if (error) throw error
-  return true
+  if (!isSupabaseConfigured || !profilId) return null
+  return invokeRitimSync('update-live-status', { profilId, patch })
 }
 
 /**
  * Günlük istisna (Kurs/Judo İptal veya Hafif Gün) kaydını Supabase'e yazar.
  */
 export async function pushDailyException(profilId, dateKey, { kursIptal = false, hafifGun = false }) {
-  const client = getSupabaseClient()
-  if (!client || !profilId) return null
-  const { data, error } = await client
-    .from('gunluk_istisnalar')
-    .upsert(
-      {
-        profil_id: profilId,
-        tarih: dateKey,
-        kurs_iptal: Boolean(kursIptal),
-        hafif_gun: Boolean(hafifGun),
-        guncellendi_at: new Date().toISOString(),
-      },
-      { onConflict: 'profil_id,tarih' }
-    )
-    .select()
-    .single()
-  if (error) throw error
-  return data
+  if (!isSupabaseConfigured || !profilId) return null
+  return invokeRitimSync('upsert-exception', {
+    profilId,
+    dateKey,
+    kursIptal: Boolean(kursIptal),
+    hafifGun: Boolean(hafifGun),
+  })
 }
 
 /**

@@ -58,8 +58,10 @@ let realtimeStarted = false
  */
 function startHeartbeat() {
   if (heartbeatId) return
+  // Her 8 saniyede bir görünür sekmede sessiz çift taraflı senkronizasyon (iOS 15.8 + WebSocket düşmelerine %100 dayanıklı)
   heartbeatId = setInterval(async () => {
     if (!isSupabaseConfigured || !configuredFamilyId) return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       isOnline.value = false
       return
@@ -68,20 +70,47 @@ function startHeartbeat() {
     await silentFlushQueue()
     try {
       const snapshot = await fetchFamilySnapshot(configuredFamilyId, getDateKey(nowRef.value))
-      if (snapshot?.aileDurum) {
+      if (!snapshot) return
+      const idToKey = {}
+      snapshot.profiller?.forEach((p) => {
+        const key = mapProfileRowToKey(p)
+        state.dbProfileIds[key] = p.id
+        idToKey[p.id] = key
+        applyProfileRowToLocal(p, key)
+      })
+      if (snapshot.aileDurum) {
         const tampon = Number(snapshot.aileDurum.tampon_dk || 0)
         state.bufferEnabled = tampon > 0
         if (tampon > 0) state.bufferMinutes = tampon
         if (snapshot.aileDurum.donem_modu) {
           state.donemModu = snapshot.aileDurum.donem_modu
         }
-        syncStatus.value = 'live'
-        lastSyncAt.value = new Date().toISOString()
       }
+      const today = getDateKey(nowRef.value)
+      snapshot.gunlukGorevler?.forEach((g) => {
+        const key = idToKey[g.profil_id]
+        if (!key) return
+        const logKey = `${key}:${today}`
+        if (!state.dailyLogs[logKey]) state.dailyLogs[logKey] = createDefaultProgressForDay()
+        const list = state.dailyLogs[logKey].completedBlockIds
+        const idx = list.indexOf(g.blok_id)
+        if (g.tamamlandi && idx === -1) list.push(g.blok_id)
+        if (!g.tamamlandi && idx !== -1) list.splice(idx, 1)
+      })
+      snapshot.gunlukIstisnalar?.forEach((ex) => {
+        const key = idToKey[ex.profil_id]
+        if (!key) return
+        state.dailyExceptions[`${key}:${ex.tarih || today}`] = {
+          kursIptal: Boolean(ex.kurs_iptal),
+          hafifGun: Boolean(ex.hafif_gun),
+        }
+      })
+      syncStatus.value = 'live'
+      lastSyncAt.value = new Date().toISOString()
     } catch {
       // Gece sessizce tekrar dener
     }
-  }, 60_000)
+  }, 8_000)
 }
 
 startHeartbeat()
