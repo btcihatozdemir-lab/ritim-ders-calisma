@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ritim-cache-v8'
+const CACHE_NAME = 'ritim-cache-v9'
 const PRECACHE_URLS = [
   './',
   './index.html',
