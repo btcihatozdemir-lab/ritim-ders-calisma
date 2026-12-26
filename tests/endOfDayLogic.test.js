@@ -4,6 +4,8 @@ import {
   getTopicReviewWarning,
   isEndOfDayTime,
   getEndOfDayWindowState,
+  validateEndOfDayEntry,
+  createEmptyEndOfDayEntry,
   extractFirstValidRotaEntries,
   mergeRotaDayPayload,
   mergeRotaNativeDayPayload,
@@ -48,6 +50,20 @@ describe('Gün Sonu Net Hesaplaması ve Konu Tekrarı Uyarıları', () => {
     expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 10, profileId: 'grade7', bedtime: '22:30', isSubmitted: false })).toBe('forced')
     expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 30, profileId: 'grade7', bedtime: '22:30', isSubmitted: false })).toBe('expired')
     expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 35, profileId: 'grade7', bedtime: '22:30', isSubmitted: true })).toBe('submitted')
+  })
+
+  it('tamamen boş gün sonu gönderimini engeller, en az 1 anlamlı veri varsa izin verir', () => {
+    const empty = createEmptyEndOfDayEntry('grade7', '2026-12-27')
+    expect(validateEndOfDayEntry(empty).ok).toBe(false)
+
+    const withBook = { ...empty, kitap_sayfa: 15 }
+    expect(validateEndOfDayEntry(withBook).ok).toBe(true)
+
+    const withWord = { ...empty, tr_kelimeler: [{ kelime: 'Azim', anlam: 'Kararlılık' }] }
+    expect(validateEndOfDayEntry(withWord).ok).toBe(true)
+
+    const withExam = { ...empty, denemeler: [{ id: 'd1', toplamSoru: 90 }] }
+    expect(validateEndOfDayEntry(withExam).ok).toBe(true)
   })
 })
 

@@ -157,6 +157,30 @@ export function summarizeEndOfDaySubjects(dersKayitlari, profileId = 'grade7') {
 }
 
 /**
+ * Boş gönderim engeli:
+ * Zorunlu gün sonu modalı tamamen boş gönderilerek kapatılamaz.
+ * En az bir anlamlı veri girilmiş olmalı:
+ * soru (toplam_cozulen > 0) VEYA deneme VEYA kitap sayfası (> 0) VEYA kelime/deyim.
+ */
+export function validateEndOfDayEntry(entry, summary = null) {
+  const sum = summary || summarizeEndOfDaySubjects(entry?.ders_kayitlari || [])
+  const hasQuestions = (Number(sum?.toplam_cozulen) || 0) > 0
+  const hasExam = Array.isArray(entry?.denemeler) && entry.denemeler.length > 0
+  const hasBookPages = (Number(entry?.kitap_sayfa) || 0) > 0
+  const hasTrWord = (entry?.tr_kelimeler || []).some((w) => String(w?.kelime || '').trim().length > 0)
+  const hasIngWord = (entry?.ing_kelimeler || []).some((w) => String(w?.kelime || '').trim().length > 0)
+  const hasIdiom = (entry?.atasozu_deyimler || []).some((w) => String(w?.ifade || '').trim().length > 0)
+
+  if (!hasQuestions && !hasExam && !hasBookPages && !hasTrWord && !hasIngWord && !hasIdiom) {
+    return {
+      ok: false,
+      error: 'Boş gönderim yapılamaz! En azından soru sayısı, deneme, okunan sayfa veya kelime/deyim girmelisin.',
+    }
+  }
+  return { ok: true, error: '' }
+}
+
+/**
  * "İlk Girilen Geçerli" Kuralı:
  * Ritim'de çocuk birden fazla Türkçe kelime, İngilizce kelime veya atasözü/deyim
  * girmiş olsa bile, Rota'nın tekil alanlarına YALNIZCA ilk dolu kayıt aktarılır.

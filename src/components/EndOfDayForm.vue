@@ -5,6 +5,7 @@ import {
   getTopicReviewWarning,
   summarizeEndOfDaySubjects,
   createEmptyEndOfDayEntry,
+  validateEndOfDayEntry,
   END_OF_DAY_TIMES,
 } from '../utils/endOfDayLogic.js'
 import Icons from './Icons.vue'
@@ -46,6 +47,7 @@ const VERIM_OPTIONS = [
 const activeTab = ref('soru') // 'soru' | 'deneme'
 const saving = ref(false)
 const saveNotice = ref('')
+const validationError = ref('')
 const rotaNotice = ref('')
 
 // Deneme ekleme alt formu
@@ -188,9 +190,17 @@ function removeExam(idx) {
 }
 
 async function handleSubmit() {
-  saving.value = true
+  validationError.value = ''
   saveNotice.value = ''
   rotaNotice.value = ''
+
+  const check = validateEndOfDayEntry(form.value, summary.value)
+  if (!check.ok) {
+    validationError.value = check.error
+    return
+  }
+
+  saving.value = true
   try {
     await emit('save', {
       profileId: props.profileId,
@@ -574,7 +584,10 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <!-- Bildirimler -->
+        <!-- Doğrulama Hatası & Bildirimler -->
+        <div v-if="validationError" class="rounded-2xl px-4 py-2.5 text-xs font-bold bg-rose-500/20 text-rose-200 border border-rose-400/40">
+          ⚠️ {{ validationError }}
+        </div>
         <div v-if="saveNotice" class="rounded-2xl px-4 py-2.5 text-xs font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">
           ✓ {{ saveNotice }}
           <span v-if="rotaNotice" class="block font-normal opacity-90 mt-0.5">{{ rotaNotice }}</span>
