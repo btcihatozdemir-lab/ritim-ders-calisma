@@ -449,6 +449,13 @@ alter table public.profiller
 alter table public.profiller
   add column if not exists koyu_tema boolean not null default false;
 
+-- Faz 2.9: Canlı çift taraflı durum ve sessiz yardım bildirimi
+alter table public.profiller
+  add column if not exists calisiyor boolean not null default false,
+  add column if not exists yardim_istegi boolean not null default false,
+  add column if not exists yardim_notu text not null default '',
+  add column if not exists yardim_zamani timestamptz;
+
 -- Tatil / Bayram Modu (sabah alarmlarını otomatik sessize alır)
 alter table public.aile_durum
   add column if not exists donem_modu text not null default 'okul'

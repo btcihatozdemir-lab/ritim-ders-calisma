@@ -5,6 +5,8 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || ''
 export const configuredFamilyId = import.meta.env.VITE_AILE_ID?.trim() || ''
 export const aiEdgeFunctionEnabled = import.meta.env.VITE_ENABLE_AI_EDGE_FUNCTION === 'true'
 
+const SESSION_TOKEN_KEY = 'ritim_session_jwt_v1'
+
 export const isSupabaseConfigured = Boolean(
   supabaseUrl &&
   supabaseAnonKey &&
@@ -12,12 +14,21 @@ export const isSupabaseConfigured = Boolean(
   !supabaseAnonKey.includes('YOUR_SUPABASE_ANON_KEY')
 )
 
-let activeParentToken = null
+function readStoredToken() {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    return localStorage.getItem(SESSION_TOKEN_KEY) || null
+  } catch {
+    return null
+  }
+}
+
+let activeParentToken = readStoredToken()
 
 /**
  * Frontend yalnızca anon anahtar kullanır; service_role ASLA istemciye girmez.
- * Ebeveyn PIN doğrulandıktan sonra Edge Function'dan dönen kısa ömürlü JWT
- * Authorization başlığına eklenir.
+ * Ebeveyn PIN doğrulandıktan sonra Edge Function'dan dönen JWT hem REST
+ * Authorization başlığına hem de Realtime WebSocket oturumuna uygulanır.
  */
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
@@ -33,14 +44,41 @@ export const supabase = isSupabaseConfigured
     })
   : null
 
-export function setParentSessionToken(token) {
-  activeParentToken = token || null
+function applyTokenToClient(token) {
   if (!supabase) return
-  if (activeParentToken) {
-    supabase.rest.headers.Authorization = `Bearer ${activeParentToken}`
+  if (token) {
+    supabase.rest.headers.Authorization = `Bearer ${token}`
+    try {
+      supabase.realtime?.setAuth?.(token)
+    } catch {
+      // Eski sürümlerde sessizce geç
+    }
   } else {
     supabase.rest.headers.Authorization = `Bearer ${supabaseAnonKey}`
+    try {
+      supabase.realtime?.setAuth?.(supabaseAnonKey)
+    } catch {
+      // ignore
+    }
   }
+}
+
+// Sayfa yenilendiğinde mevcut token'ı hemen uygula
+if (activeParentToken) {
+  applyTokenToClient(activeParentToken)
+}
+
+export function setParentSessionToken(token) {
+  activeParentToken = token || null
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (activeParentToken) localStorage.setItem(SESSION_TOKEN_KEY, activeParentToken)
+      else localStorage.removeItem(SESSION_TOKEN_KEY)
+    } catch {
+      // ignore
+    }
+  }
+  applyTokenToClient(activeParentToken)
 }
 
 export function getParentSessionToken() {

@@ -185,7 +185,19 @@ watch(transitionWarning, (warn) => {
 const pomodoroStartSignal = ref(0)
 const pomodoroFinishedToday = ref(false)
 const helpSentNotice = ref(false)
+const helpAcknowledgedNotice = ref(false)
 const badgeStats = computed(() => getBadgeStats(props.profileId))
+
+// Ebeveyn "Görüldü / Geliyorum" dediğinde çocuk ekranında onay bildirimi göster
+watch(
+  () => state.liveStatus?.[props.profileId]?.helpRequested,
+  (isReq, wasReq) => {
+    if (wasReq && !isReq) {
+      helpAcknowledgedNotice.value = true
+      setTimeout(() => { helpAcknowledgedNotice.value = false }, 12_000)
+    }
+  }
+)
 
 function handleAtDesk(block) {
   markAtDesk(props.profileId, block)
@@ -507,6 +519,12 @@ function testChime() {
           />
 
           <!-- Sessiz "Takıldım / Kontrol Bekliyorum" Düğmesi -->
+          <div
+            v-if="helpAcknowledgedNotice"
+            class="rounded-2xl py-2.5 px-4 text-xs font-bold bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-center"
+          >
+            ✓ Ebeveynin gördü, birazdan yanında!
+          </div>
           <button
             type="button"
             @click="handleHelpClick"

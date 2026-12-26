@@ -20,6 +20,7 @@ import {
   subscribeFamilyRealtime,
   pushEndOfDayEntry,
   pushRotaBagliStatus,
+  pushLiveStatus,
   pushDailyException,
 } from '../services/syncService.js'
 import { pairWithRotaCode, revokeRotaBridge, syncEndOfDayToRota } from '../services/rotaBridgeService.js'
@@ -99,6 +100,10 @@ async function processOfflineQueueItem(item) {
     await pushBufferState(item.payload.aileId, item.payload.tamponDk, item.payload.dateKey)
     return true
   }
+  if (item.type === 'live_status') {
+    await pushLiveStatus(item.payload.profilId, item.payload.patch)
+    return true
+  }
   return true
 }
 
@@ -162,8 +167,35 @@ function applyProgramRowsToLocal(rows, profileIdToKey) {
   })
 }
 
-async function initSupabaseSync() {
-  if (!isSupabaseConfigured || !configuredFamilyId || realtimeStarted) return
+function applyProfileRowToLocal(p, key) {
+  if (key === 'grade7') state.rewards.grade7.xp = Number(p.xp || 0)
+  if (key === 'grade3') state.rewards.grade3.stars = Number(p.yildiz || 0)
+
+  if ('rota_bagli' in p) {
+    state.rotaBridge[key] = {
+      ...state.rotaBridge[key],
+      rotaBagli: Boolean(p.rota_bagli),
+    }
+  }
+
+  if ('calisiyor' in p || 'yardim_istegi' in p) {
+    state.liveStatus[key] = {
+      ...state.liveStatus[key],
+      working: Boolean(p.calisiyor ?? state.liveStatus[key]?.working),
+      helpRequested: Boolean(p.yardim_istegi ?? state.liveStatus[key]?.helpRequested),
+      helpNote: p.yardim_notu ?? state.liveStatus[key]?.helpNote ?? '',
+      helpAt: p.yardim_zamani ?? state.liveStatus[key]?.helpAt ?? null,
+    }
+  }
+}
+
+async function initSupabaseSync(force = false) {
+  if (!isSupabaseConfigured || !configuredFamilyId) return
+  if (realtimeStarted && !force) return
+  if (force && unsubscribeRealtime) {
+    unsubscribeRealtime()
+    unsubscribeRealtime = null
+  }
   realtimeStarted = true
   syncStatus.value = 'connecting'
 
@@ -175,14 +207,14 @@ async function initSupabaseSync() {
         const key = mapProfileRowToKey(p)
         state.dbProfileIds[key] = p.id
         idToKey[p.id] = key
-        if (key === 'grade7') state.rewards.grade7.xp = Number(p.xp || 0)
-        if (key === 'grade3') state.rewards.grade3.stars = Number(p.yildiz || 0)
+        applyProfileRowToLocal(p, key)
       })
 
       if (snapshot.aileDurum) {
         const tampon = Number(snapshot.aileDurum.tampon_dk || 0)
         state.bufferEnabled = tampon > 0
         if (tampon > 0) state.bufferMinutes = tampon
+        if (snapshot.aileDurum.donem_modu) state.donemModu = snapshot.aileDurum.donem_modu
       }
 
       if (snapshot.programBloklari?.length > 0) {
@@ -225,8 +257,7 @@ async function initSupabaseSync() {
       const row = payload?.new
       if (!row) return
       const key = mapProfileRowToKey(row)
-      if (key === 'grade7') state.rewards.grade7.xp = Number(row.xp || 0)
-      if (key === 'grade3') state.rewards.grade3.stars = Number(row.yildiz || 0)
+      applyProfileRowToLocal(row, key)
       lastSyncAt.value = new Date().toISOString()
     },
     onGunlukGorev(payload) {
@@ -287,6 +318,9 @@ export function useAppState() {
   function setParentVerified(flag, token = null) {
     parentVerified.value = Boolean(flag)
     setParentSessionToken(flag ? token : null)
+    if (flag && token) {
+      initSupabaseSync(true)
+    }
   }
 
   function toggleSound() {
@@ -715,7 +749,25 @@ export function useAppState() {
       working: true,
       startedAt: new Date().toISOString(),
     }
+    syncLiveStatusToDb(profileId, { working: true })
     return { awarded }
+  }
+
+  async function syncLiveStatusToDb(profileId, patch) {
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (!isSupabaseConfigured || !dbProfilId) return
+    if (!isOnline.value) {
+      enqueueOfflineAction({ type: 'live_status', payload: { profilId: dbProfilId, patch } })
+      pendingQueueCount.value = loadOfflineQueue().length
+      return
+    }
+    try {
+      await pushLiveStatus(dbProfilId, patch)
+      lastSyncAt.value = new Date().toISOString()
+    } catch {
+      enqueueOfflineAction({ type: 'live_status', payload: { profilId: dbProfilId, patch } })
+      pendingQueueCount.value = loadOfflineQueue().length
+    }
   }
 
   /**
@@ -766,21 +818,30 @@ export function useAppState() {
    * Sessiz "Takıldım / Kontrol Bekliyorum" düğmesi (ebeveyn paneline sessiz bildirim).
    */
   function sendQuietHelpRequest(profileId, note = 'Yardım / kontrol bekliyorum') {
-    state.liveStatus[profileId] = {
-      ...state.liveStatus[profileId],
+    const helpAt = new Date().toISOString()
+    const patch = {
       helpRequested: true,
       helpNote: note,
-      helpAt: new Date().toISOString(),
+      helpAt,
     }
+    state.liveStatus[profileId] = {
+      ...state.liveStatus[profileId],
+      ...patch,
+    }
+    syncLiveStatusToDb(profileId, patch)
   }
 
   function acknowledgeHelpRequest(profileId) {
-    state.liveStatus[profileId] = {
-      ...state.liveStatus[profileId],
+    const patch = {
       helpRequested: false,
       helpNote: '',
       helpAt: null,
     }
+    state.liveStatus[profileId] = {
+      ...state.liveStatus[profileId],
+      ...patch,
+    }
+    syncLiveStatusToDb(profileId, patch)
   }
 
   function updateFamilyGoalReward(patch) {

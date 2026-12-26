@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppState } from '../composables/useAppState.js'
+import { useAudioAlerts } from '../composables/useAudioAlerts.js'
 import { verifyParentPin } from '../services/syncService.js'
 import { DAY_ORDER, DAY_SHORT_NAMES, DAY_NAMES, getWeeklyMinQuestions, PROFILES } from '../data/seedSchedule.js'
 import { findReferenceBlockIndex, evaluateBlockAccess } from '../utils/disciplineEngine.js'
@@ -12,6 +13,7 @@ import BottomNav from '../components/BottomNav.vue'
 import Icons from '../components/Icons.vue'
 
 const router = useRouter()
+const audio = useAudioAlerts()
 const {
   state,
   dayIndex,
@@ -81,6 +83,21 @@ async function handleDisconnectRota(profileId) {
 // Faz 2.5: Trafik ışığı, mazeret kalkanı, geçmiş kilitli blok onayı ve ortak ödül
 const g7Traffic = computed(() => getTrafficLightHistory('grade7', 7))
 const g3Traffic = computed(() => getTrafficLightHistory('grade3', 7))
+
+// Çift taraflı canlı uyarı: Çocuk "Takıldım"a bastığında nazik zil çalar (20:00–20:30 sessiz!)
+watch(
+  () => [state.liveStatus?.grade7?.helpRequested, state.liveStatus?.grade3?.helpRequested],
+  ([g7Help, g3Help], [prevG7, prevG3]) => {
+    if ((g7Help && !prevG7) || (g3Help && !prevG3)) {
+      audio.announce(
+        g7Help && !prevG7
+          ? 'Oğlum yardım bekliyor.'
+          : 'Kızım yardım bekliyor.',
+        { soundEnabled: state.soundEnabled, isQuietNow: quietModeActive.value, chimeType: 'warning' }
+      )
+    }
+  }
+)
 const g7Sunday = computed(() => getSundaySummary('grade7'))
 const g3Sunday = computed(() => getSundaySummary('grade3'))
 const shieldMsg = ref('')

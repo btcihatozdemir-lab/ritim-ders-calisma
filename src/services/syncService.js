@@ -316,6 +316,27 @@ export async function pushRotaBagliStatus(profilId, rotaBagli) {
 }
 
 /**
+ * Canlı "Çalışıyor" ve sessiz "Takıldım / Kontrol Bekliyorum" durumunu Supabase'e yazar.
+ * Realtime üzerinden ebeveyn ve çocuk cihazları arasında çift taraflı senkronize edilir.
+ */
+export async function pushLiveStatus(profilId, patch = {}) {
+  const client = getSupabaseClient()
+  if (!client || !profilId) return null
+  const dbPatch = {}
+  if ('working' in patch) dbPatch.calisiyor = Boolean(patch.working)
+  if ('helpRequested' in patch) dbPatch.yardim_istegi = Boolean(patch.helpRequested)
+  if ('helpNote' in patch) dbPatch.yardim_notu = String(patch.helpNote || '')
+  if ('helpAt' in patch) dbPatch.yardim_zamani = patch.helpAt || null
+
+  const { error } = await client
+    .from('profiller')
+    .update(dbPatch)
+    .eq('id', profilId)
+  if (error) throw error
+  return true
+}
+
+/**
  * Günlük istisna (Kurs/Judo İptal veya Hafif Gün) kaydını Supabase'e yazar.
  */
 export async function pushDailyException(profilId, dateKey, { kursIptal = false, hafifGun = false }) {
