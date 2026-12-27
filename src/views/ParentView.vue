@@ -58,17 +58,21 @@ const {
 // Opsiyonel ROTA 6 haneli kod eşleştirme (mail eşleştirmesi YOK)
 const rotaCodes = ref({ grade7: '', grade3: '' })
 const rotaFeedback = ref({ grade7: '', grade3: '' })
+const rotaResultStatus = ref({ grade7: '', grade3: '' }) // 'success' | 'error' | ''
 const rotaBusy = ref({ grade7: false, grade3: false })
 
 async function handlePairRota(profileId) {
   rotaBusy.value[profileId] = true
   rotaFeedback.value[profileId] = ''
+  rotaResultStatus.value[profileId] = ''
   try {
     const res = await connectRotaBridge(profileId, rotaCodes.value[profileId])
     if (res.ok) {
       rotaCodes.value[profileId] = ''
+      rotaResultStatus.value[profileId] = 'success'
       rotaFeedback.value[profileId] = res.message || 'ROTA bağlandı.'
     } else {
+      rotaResultStatus.value[profileId] = 'error'
       rotaFeedback.value[profileId] = res.error || 'Kod doğrulanamadı.'
     }
   } finally {
@@ -78,17 +82,21 @@ async function handlePairRota(profileId) {
 
 async function handleDisconnectRota(profileId) {
   await disconnectRotaBridge(profileId)
+  rotaResultStatus.value[profileId] = ''
   rotaFeedback.value[profileId] = 'Bağlantı iptal edildi; profil artık bağımsız çalışıyor.'
 }
 
 async function handleRetrySyncRota(profileId) {
   rotaBusy.value[profileId] = true
   rotaFeedback.value[profileId] = ''
+  rotaResultStatus.value[profileId] = ''
   try {
     const res = await retrySyncTodayToRota(profileId)
     if (res?.ok && res?.rotaResult?.ok) {
+      rotaResultStatus.value[profileId] = 'success'
       rotaFeedback.value[profileId] = res.rotaResult.message || 'Bugünkü kayıt ROTA’ya gönderildi!'
     } else {
+      rotaResultStatus.value[profileId] = 'error'
       rotaFeedback.value[profileId] = res?.rotaResult?.error || res?.error || 'ROTA aktarımı başarısız.'
     }
   } finally {
@@ -140,9 +148,10 @@ function getLockedPastBlocks(profileId) {
         nowMinutes: nowMinutes.value,
         isCompleted: log.completedBlockIds.includes(block.id),
         isParentApproved: (log.parentApprovedBlockIds || []).includes(block.id),
+        role: 'student',
       }),
     }))
-    .filter((item) => item.access.status === 'locked_past')
+    .filter((item) => item.access.status === 'locked_past' || item.access.status === 'locked_parent_only')
 }
 
 const rewardDraft = ref(state.familyGoal?.rewardTitle || 'Film Gecesi + Patlamış Mısır')
@@ -335,20 +344,20 @@ function quickSim(time, simDay = dayIndex.value) {
           </button>
         </div>
 
-        <div class="rounded-3xl p-5 bg-gradient-to-br from-amber-50 via-violet-50 to-emerald-50 border border-amber-200 text-slate-800 shadow-lg flex flex-col">
+        <div class="rounded-3xl p-5 bg-gradient-to-br from-white via-pink-50 to-rose-50 border border-pink-200 text-rose-950 shadow-lg flex flex-col">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <span class="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                Kızım • Pastel Tema
+              <span class="text-[11px] font-bold uppercase tracking-wider text-pink-700">
+                Kızım • Beyaz & Pembe Tema
                 <span v-if="state.liveStatus?.grade3?.working" class="ml-1 text-emerald-700">• Çalışıyor</span>
               </span>
               <h2 class="text-lg font-bold mt-0.5">3. Sınıf Yıldız & Odak Ekranı</h2>
             </div>
-            <span class="rounded-xl px-3 py-1 text-xs font-bold bg-amber-200/80 text-amber-900 tabular-nums">
+            <span class="rounded-xl px-3 py-1 text-xs font-bold bg-pink-200/80 text-pink-900 tabular-nums">
               ⭐ {{ state.rewards.grade3.stars }} Yıldız
             </span>
           </div>
-          <p class="text-xs text-slate-600 mt-2">
+          <p class="text-xs text-rose-900/75 mt-2">
             Bugün: <strong>{{ g3TodayLog.completedBlockIds.length }}/{{ g3TodayTotal }} blok</strong> • Çözülen soru: <strong>{{ g3TodayLog.questionsSolved || 0 }}</strong> • Haftalık: {{ g3WeeklySolved }}/{{ g3WeeklyMin }}
           </p>
           <div class="mt-4 flex flex-wrap gap-1.5">
@@ -356,7 +365,7 @@ function quickSim(time, simDay = dayIndex.value) {
               v-for="d in DAY_ORDER"
               :key="d"
               class="rounded-lg px-2 py-1 text-[11px] font-semibold tabular-nums"
-              :class="d === dayIndex ? 'bg-amber-400 text-slate-900' : 'bg-white/80 text-slate-700 border border-amber-200'"
+              :class="d === dayIndex ? 'bg-pink-500 text-white' : 'bg-white text-pink-800 border border-pink-200'"
             >
               {{ DAY_SHORT_NAMES[d] }}: {{ PROFILES.grade3.schedule[d].minQuestions }}
             </span>
@@ -364,7 +373,7 @@ function quickSim(time, simDay = dayIndex.value) {
           <button
             type="button"
             @click="openProfile('grade3')"
-            class="mt-5 rounded-2xl py-2.5 text-sm font-bold bg-amber-400 hover:bg-amber-500 text-slate-900 transition cursor-pointer"
+            class="mt-5 rounded-2xl py-2.5 text-sm font-bold bg-pink-500 hover:bg-pink-600 text-white transition cursor-pointer"
           >
             3. Sınıf Ekranını Önizle →
           </button>
@@ -818,9 +827,21 @@ function quickSim(time, simDay = dayIndex.value) {
               </form>
             </div>
 
-            <p v-if="rotaFeedback[pKey]" class="text-[11px] font-semibold text-slate-700">
+            <div
+              v-if="rotaFeedback[pKey]"
+              class="rounded-xl px-3 py-2 text-[11px] font-bold border"
+              :class="
+                rotaResultStatus[pKey] === 'success'
+                  ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                  : rotaResultStatus[pKey] === 'error'
+                    ? 'bg-rose-100 border-rose-300 text-rose-900'
+                    : 'bg-slate-100 border-slate-200 text-slate-700'
+              "
+            >
+              <span v-if="rotaResultStatus[pKey] === 'success'">SUCCESS ✓ — </span>
+              <span v-else-if="rotaResultStatus[pKey] === 'error'">ERROR ✕ — </span>
               {{ rotaFeedback[pKey] }}
-            </p>
+            </div>
           </div>
         </div>
       </section>

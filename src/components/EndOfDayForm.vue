@@ -49,6 +49,7 @@ const saving = ref(false)
 const saveNotice = ref('')
 const validationError = ref('')
 const rotaNotice = ref('')
+const rotaStatus = ref('') // 'success' | 'error' | ''
 
 // Deneme ekleme alt formu
 const examFormOpen = ref(false)
@@ -193,6 +194,7 @@ async function handleSubmit() {
   validationError.value = ''
   saveNotice.value = ''
   rotaNotice.value = ''
+  rotaStatus.value = ''
 
   const check = validateEndOfDayEntry(form.value, summary.value)
   if (!check.ok) {
@@ -208,14 +210,19 @@ async function handleSubmit() {
       summary: summary.value,
       onDone: (res) => {
         saveNotice.value = 'Gün sonu kaydı başarıyla gönderildi!'
-        if (res?.rotaResult?.error) {
+        if (res?.rotaResult?.ok && !res?.rotaResult?.skipped) {
+          rotaStatus.value = 'success'
+          rotaNotice.value = res.rotaResult.message || 'ROTA’ya aktarıldı.'
+        } else if (res?.rotaResult?.error) {
+          rotaStatus.value = 'error'
           rotaNotice.value = res.rotaResult.error
         } else if (res?.rotaResult?.message) {
+          rotaStatus.value = res?.rotaResult?.ok ? 'success' : 'error'
           rotaNotice.value = res.rotaResult.message
         }
         setTimeout(() => {
           emit('close')
-        }, res?.rotaResult?.error ? 2200 : 900)
+        }, rotaStatus.value === 'error' ? 2800 : 1200)
       },
     })
   } finally {
@@ -569,20 +576,26 @@ async function handleSubmit() {
             />
           </div>
 
-          <!-- Yatma Hazırlığı Onayları -->
-          <div class="grid grid-cols-3 gap-2">
-            <label class="flex items-center gap-2 rounded-xl px-2.5 py-2 border text-[11px] font-semibold cursor-pointer" style="background:#0d1613;border-color:rgba(255,255,255,0.14);">
-              <input v-model="form.yatma_onaylari.el_yuz" type="checkbox" class="accent-emerald-400" />
-              <span>El-yüz</span>
-            </label>
-            <label class="flex items-center gap-2 rounded-xl px-2.5 py-2 border text-[11px] font-semibold cursor-pointer" style="background:#0d1613;border-color:rgba(255,255,255,0.14);">
-              <input v-model="form.yatma_onaylari.dis" type="checkbox" class="accent-emerald-400" />
-              <span>Diş</span>
-            </label>
-            <label class="flex items-center gap-2 rounded-xl px-2.5 py-2 border text-[11px] font-semibold cursor-pointer" style="background:#0d1613;border-color:rgba(255,255,255,0.14);">
-              <input v-model="form.yatma_onaylari.canta_oda" type="checkbox" class="accent-emerald-400" />
-              <span>Çanta/Oda</span>
-            </label>
+          <!-- Yatma Hazırlığı Onayları (Salt Okunur — Ebeveyn Onaylar) -->
+          <div class="rounded-2xl p-3 border space-y-2" style="background:#0d1613;border-color:rgba(255,255,255,0.12);">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-bold text-slate-300">Yatma Hazırlığı</span>
+              <span class="text-[10px] font-semibold text-amber-300">Ebeveyn tarafından onaylanır</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div class="flex items-center gap-1.5 rounded-xl px-2.5 py-2 border text-[11px] font-semibold" style="background:#09100d;border-color:rgba(255,255,255,0.1);">
+                <span>{{ form.yatma_onaylari.el_yuz ? '✅' : '⏳' }}</span>
+                <span>El-yüz</span>
+              </div>
+              <div class="flex items-center gap-1.5 rounded-xl px-2.5 py-2 border text-[11px] font-semibold" style="background:#09100d;border-color:rgba(255,255,255,0.1);">
+                <span>{{ form.yatma_onaylari.dis ? '✅' : '⏳' }}</span>
+                <span>Diş</span>
+              </div>
+              <div class="flex items-center gap-1.5 rounded-xl px-2.5 py-2 border text-[11px] font-semibold" style="background:#09100d;border-color:rgba(255,255,255,0.1);">
+                <span>{{ form.yatma_onaylari.canta_oda ? '✅' : '⏳' }}</span>
+                <span>Çanta/Oda</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -592,7 +605,13 @@ async function handleSubmit() {
         </div>
         <div v-if="saveNotice" class="rounded-2xl px-4 py-2.5 text-xs font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">
           ✓ {{ saveNotice }}
-          <span v-if="rotaNotice" class="block font-normal opacity-90 mt-0.5">{{ rotaNotice }}</span>
+        </div>
+        <div
+          v-if="rotaNotice"
+          class="rounded-2xl px-4 py-2.5 text-xs font-bold border"
+          :class="rotaStatus === 'success' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' : 'bg-rose-500/20 text-rose-200 border-rose-400/45'"
+        >
+          {{ rotaStatus === 'success' ? 'ROTA: SUCCESS ✓' : 'ROTA: ERROR ✕' }} — {{ rotaNotice }}
         </div>
 
         <!-- Kaydet Butonu -->

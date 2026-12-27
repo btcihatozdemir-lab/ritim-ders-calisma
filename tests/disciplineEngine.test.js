@@ -46,25 +46,35 @@ describe('±1 Sıra Hiyerarşisi ve Geçmiş Kilit', () => {
   })
 })
 
-describe('%60 Minimum Süre Koruması', () => {
-  it('çalışma bloğu %60 dolmadan işaretlenemez, %60 sonrası veya kronometre bitince açılır', () => {
+describe('Son 5 Dakika Onay Kilidi ve Yatma Ebeveyn Onayı', () => {
+  it('çalışma bloğu 2. dakikada kilitli kalır, son 5 dk veya kronometre bitince açılır', () => {
     const block = sampleBlocks[1] // 17:00–18:00 (60 dk)
-    // 17:20 -> %33
+    // 17:02 -> 58 dk kaldı -> kilitli!
     const early = evaluateBlockAccess({
       block,
       blockIndex: 1,
       refIndex: 1,
-      nowMinutes: parseTimeToMinutes('17:20'),
+      nowMinutes: parseTimeToMinutes('17:02'),
     })
     expect(early.status).toBe('locked_duration')
     expect(early.canComplete).toBe(false)
+    expect(early.remainingMinutes).toBe(58)
 
-    // 17:36 -> %60
+    // 17:54 -> 6 dk kaldı -> hâlâ kilitli!
+    const almost = evaluateBlockAccess({
+      block,
+      blockIndex: 1,
+      refIndex: 1,
+      nowMinutes: parseTimeToMinutes('17:54'),
+    })
+    expect(almost.canComplete).toBe(false)
+
+    // 17:55 -> son 5 dk -> açılır!
     const ready = evaluateBlockAccess({
       block,
       blockIndex: 1,
       refIndex: 1,
-      nowMinutes: parseTimeToMinutes('17:36'),
+      nowMinutes: parseTimeToMinutes('17:55'),
     })
     expect(ready.canComplete).toBe(true)
 
@@ -73,13 +83,35 @@ describe('%60 Minimum Süre Koruması', () => {
       block,
       blockIndex: 1,
       refIndex: 1,
-      nowMinutes: parseTimeToMinutes('17:10'),
+      nowMinutes: parseTimeToMinutes('17:02'),
       pomodoroFinished: true,
     })
     expect(bypassed.canComplete).toBe(true)
   })
 
-  it('yemek, uyku ve sessiz saat %60 kuralından muaftır', () => {
+  it('yatma/uyku bloğu öğrenci için kilitlidir, ebeveyn için açıktır', () => {
+    const sleepBlock = { id: 's1', start: '22:30', end: '23:00', category: 'sleep', title: 'Yatma Saati' }
+    const studentView = evaluateBlockAccess({
+      block: sleepBlock,
+      blockIndex: 0,
+      refIndex: 0,
+      nowMinutes: parseTimeToMinutes('22:30'),
+      role: 'student',
+    })
+    expect(studentView.status).toBe('locked_parent_only')
+    expect(studentView.canComplete).toBe(false)
+
+    const parentView = evaluateBlockAccess({
+      block: sleepBlock,
+      blockIndex: 0,
+      refIndex: 0,
+      nowMinutes: parseTimeToMinutes('22:30'),
+      role: 'parent',
+    })
+    expect(parentView.canComplete).toBe(true)
+  })
+
+  it('yemek ve sessiz saat son 5 dk kuralından muaftır', () => {
     expect(isExemptFromMinDuration(sampleBlocks[2])).toBe(true)
     expect(isExemptFromMinDuration(sampleBlocks[4])).toBe(true)
     expect(isExemptFromMinDuration(sampleBlocks[1])).toBe(false)

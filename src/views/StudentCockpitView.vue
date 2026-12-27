@@ -5,6 +5,7 @@ import { useWakeLock } from '../composables/useWakeLock.js'
 import { useAudioAlerts } from '../composables/useAudioAlerts.js'
 import { DAY_NAMES, COMMON_RULES } from '../data/seedSchedule.js'
 import { applyLittleOneBuffer, resolveActiveBlock } from '../utils/timeEngine.js'
+import { findReferenceBlockIndex, evaluateBlockAccess } from '../utils/disciplineEngine.js'
 import { getEndOfDayWindowState, END_OF_DAY_TIMES } from '../utils/endOfDayLogic.js'
 import { getFiveMinTransitionWarning } from '../utils/flexibilityEngine.js'
 import { jsDayToGunNo } from '../utils/scheduleMapper.js'
@@ -32,6 +33,7 @@ const props = defineProps({
 
 const {
   state,
+  effectiveNow,
   dayIndex,
   nowMinutes,
   nowSeconds,
@@ -143,6 +145,34 @@ const adjustedBlocks = computed(() =>
 const activeInfo = computed(() => resolveActiveBlock(adjustedBlocks.value, nowMinutes.value, nowSeconds.value))
 const dayLog = computed(() => getDayLog(props.profileId))
 const weeklySolved = computed(() => getWeeklySolvedQuestions(props.profileId))
+const activeBlockIndex = computed(() =>
+  activeInfo.value.active
+    ? adjustedBlocks.value.findIndex((b) => b.id === activeInfo.value.active.id)
+    : -1
+)
+const activeBlockAccess = computed(() => {
+  const block = activeInfo.value.active
+  if (!block || activeBlockIndex.value < 0) return null
+  const refIdx = findReferenceBlockIndex(adjustedBlocks.value, nowMinutes.value)
+  return evaluateBlockAccess({
+    block,
+    blockIndex: activeBlockIndex.value,
+    refIndex: refIdx,
+    nowMinutes: nowMinutes.value,
+    isCompleted: dayLog.value.completedBlockIds.includes(block.id),
+    isParentApproved: (dayLog.value.parentApprovedBlockIds || []).includes(block.id),
+    pomodoroFinished: pomodoroFinishedToday.value,
+    role: 'student',
+  })
+})
+const nightDateLabel = computed(() =>
+  effectiveNow.value.toLocaleDateString('tr-TR', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+)
+const nightDayLabel = computed(() => DAY_NAMES[dayIndex.value] || '')
 
 const rewardValue = computed(() =>
   props.profileId === 'grade7' ? state.rewards.grade7.xp : state.rewards.grade3.stars
@@ -312,10 +342,12 @@ function testChime() {
     <!-- 20:00–20:30 Loş Mod Perdesi -->
     <div v-if="quietModeActive" class="quiet-dim-overlay" />
 
-    <!-- Simsiyah (#000000) Uyku Ekranı (dokununca 10 sn açılır) -->
+    <!-- Yıldızlı Yeşil Gece Lambası Uyku Ekranı (dokununca 10 sn açılır) -->
     <SleepOverlay
       :active="sleepScreenActive"
       :clock-label="formattedHHMM"
+      :date-label="nightDateLabel"
+      :day-label="nightDayLabel"
       :bedtime="bedtimeStr"
       :wake-time="wakeTimeStr"
     />
@@ -403,7 +435,7 @@ function testChime() {
               quietModeActive
                 ? 'bg-indigo-950/60 border-indigo-400/30 text-indigo-200'
                 : isPastel
-                  ? 'bg-amber-100 border-amber-300 text-amber-900'
+                  ? 'bg-pink-100 border-pink-300 text-pink-900'
                   : 'bg-sky-500/15 border-sky-400/30 text-sky-300'
             ]"
           >
@@ -510,17 +542,24 @@ function testChime() {
         @close="!isEndOfDayForced && (showEndOfDay = false)"
       />
 
-      <!-- Ana 2 Sütunlu Grid -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-        <!-- Sol Sütun: Büyük Dairesel Sayaç + Odak Kronometresi -->
-        <div class="lg:col-span-5 space-y-4">
-          <CircularTimer
-            :block-info="activeInfo"
-            :theme="profile.theme"
-            :is-quiet="quietModeActive"
-            :current-time-label="formattedClock"
-          />
+      <!-- Her Zaman Üstte Kalan Sabit Zaman Sayacı & Görev Onay Kartı -->
+      <div class="sticky top-2 z-30">
+        <CircularTimer
+          :block-info="activeInfo"
+          :theme="effectiveTheme"
+          :is-quiet="quietModeActive"
+          :current-time-label="formattedClock"
+          :active-access="activeBlockAccess"
+          :is-completed="Boolean(activeInfo.active && dayLog.completedBlockIds.includes(activeInfo.active.id))"
+          :is-parent-approved="Boolean(activeInfo.active && (dayLog.parentApprovedBlockIds || []).includes(activeInfo.active.id))"
+          @toggle-complete="handleToggleComplete"
+        />
+      </div>
 
+      <!-- Ana 2 Sütunlu Grid (Sabit sayaç kartının altından kaydırılır) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+        <!-- Sol Sütun: Odak Kronometresi + Sessiz Yardım -->
+        <div class="lg:col-span-5 space-y-4">
           <FocusPomodoro
             :profile="profile"
             :is-quiet="quietModeActive"

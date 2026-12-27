@@ -3,12 +3,20 @@ import { parseTimeToMinutes } from './timeEngine.js'
 const EXEMPT_CATEGORIES = new Set(['meal', 'sleep', 'reward', 'rota', 'quiet'])
 
 /**
- * Kısa rutinler, yemek, yatma hazırlığı ve sessiz saat %60 minimum süre korumasından muaftır.
+ * Kısa rutinler, yemek ve sessiz saat son 5 dk onay kilidinden muaftır.
+ * (Uyku bloğu ise artık yalnızca ebeveyn tarafından onaylanabilir!)
  */
 export function isExemptFromMinDuration(block) {
   if (!block) return true
   if (block.isQuiet) return true
   return EXEMPT_CATEGORIES.has(block.category)
+}
+
+/**
+ * Yatma saati / uyku bloğu yalnızca ebeveyn tarafından onaylanır.
+ */
+export function isParentOnlyApprovalBlock(block) {
+  return Boolean(block && block.category === 'sleep')
 }
 
 /**
@@ -74,9 +82,22 @@ export function evaluateBlockAccess({
   isCompleted = false,
   isParentApproved = false,
   pomodoroFinished = false,
+  role = 'student',
 }) {
   if (isCompleted || isParentApproved) {
-    return { status: 'completed', canComplete: true, elapsedPct: 100, minPct: 60 }
+    return { status: 'completed', canComplete: true, elapsedPct: 100, minPct: 100, remainingMinutes: 0 }
+  }
+
+  // Yatma saati onayı yalnızca ebeveyne aittir!
+  if (isParentOnlyApprovalBlock(block) && role !== 'parent') {
+    return {
+      status: 'locked_parent_only',
+      canComplete: false,
+      label: 'Yatma onayı ebeveyne aittir',
+      elapsedPct: 0,
+      minPct: 100,
+      remainingMinutes: 0,
+    }
   }
 
   // Tüm bloklar geçmişse veya referans indeks yoksa
@@ -89,7 +110,8 @@ export function evaluateBlockAccess({
       canComplete: false,
       label: 'Geçti • Ebeveyn onayı bekliyor',
       elapsedPct: 100,
-      minPct: 60,
+      minPct: 100,
+      remainingMinutes: 0,
     }
   }
 
@@ -100,35 +122,39 @@ export function evaluateBlockAccess({
       canComplete: false,
       label: 'Sırası henüz gelmedi',
       elapsedPct: 0,
-      minPct: 60,
+      minPct: 100,
+      remainingMinutes: 0,
     }
   }
 
-  // Minimum %60 süre koruması (muaf olmayan aktif/erken çalışma blokları)
+  // Son 5 dakika onay kilidi (muaf olmayan aktif/erken çalışma blokları)
   if (!isExemptFromMinDuration(block) && !pomodoroFinished) {
     const start = parseTimeToMinutes(block.start)
     const end = parseTimeToMinutes(block.end)
     const duration = Math.max(1, end - start)
     const elapsed = Math.max(0, nowMinutes - start)
     const elapsedPct = Math.min(100, Math.round((elapsed / duration) * 100))
+    const remainingMinutes = Math.max(0, end - nowMinutes)
 
     if (nowMinutes < start) {
       return {
         status: 'locked_duration',
         canComplete: false,
         elapsedPct: 0,
-        minPct: 60,
-        label: 'Başlayınca %60 süre dolunca açılır',
+        minPct: 100,
+        remainingMinutes,
+        label: 'Sürenin son 5 dk’sında açılır',
       }
     }
 
-    if (elapsedPct < 60) {
+    if (remainingMinutes > 5) {
       return {
         status: 'locked_duration',
         canComplete: false,
         elapsedPct,
-        minPct: 60,
-        label: `Minimum süre: %${elapsedPct} / %60`,
+        minPct: 100,
+        remainingMinutes,
+        label: `Son 5 dk açılacak (${remainingMinutes} dk kaldı)`,
       }
     }
   }
@@ -137,8 +163,9 @@ export function evaluateBlockAccess({
     status: 'available',
     canComplete: true,
     elapsedPct: 100,
-    minPct: 60,
-    label: 'Tamamlanabilir',
+    minPct: 100,
+    remainingMinutes: 0,
+    label: 'Onaylanabilir ✓',
   }
 }
 

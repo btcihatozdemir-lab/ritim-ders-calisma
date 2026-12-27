@@ -119,14 +119,14 @@ function categoryBadge(block) {
       isQuiet
         ? 'bg-indigo-950/45 border-indigo-400/20 text-indigo-100'
         : isPastel
-          ? 'bg-white/85 border-amber-200/70 shadow-md shadow-amber-100/50 text-slate-700'
+          ? 'bg-white/90 border-pink-200 shadow-md shadow-pink-100/60 text-rose-950'
           : 'bg-slate-900/80 border-slate-700/70 shadow-lg text-slate-100'
     ]"
   >
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <div>
         <h3 class="text-sm font-bold">Günlük Program Akışı</h3>
-        <p class="text-[11px] opacity-65">±1 sıra hiyerarşisi ve %60 minimum süre koruması aktif.</p>
+        <p class="text-[11px] opacity-65">±1 sıra hiyerarşisi • Son 5 dk onay kilidi • Yatma onayı ebeveynde.</p>
       </div>
       <span
         v-if="bufferEnabled"
@@ -251,9 +251,17 @@ function categoryBadge(block) {
                 {{ categoryBadge(block) }}
               </span>
 
+              <!-- Yatma saati ebeveyn onayı -->
+              <span
+                v-if="getAccess(block, idx).status === 'locked_parent_only'"
+                class="rounded-lg px-2 py-0.5 text-[10px] font-bold bg-violet-500/20 text-violet-600"
+              >
+                🔒 Yatma onayı ebeveyne aittir
+              </span>
+
               <!-- Geçmiş Kilitli Uyarısı -->
               <span
-                v-if="getAccess(block, idx).status === 'locked_past'"
+                v-else-if="getAccess(block, idx).status === 'locked_past'"
                 class="rounded-lg px-2 py-0.5 text-[10px] font-bold bg-rose-500/20 text-rose-400"
               >
                 🔒 Geçti • Ebeveyn onayı bekliyor

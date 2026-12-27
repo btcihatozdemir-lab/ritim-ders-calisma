@@ -23,10 +23,10 @@
   color: #f1f5f9;
 }
 
-/* 3. Sınıf: Göz yormayan yumuşak pastel tema */
+/* 3. Sınıf: Beyaz zeminli, yumuşak pembe tema */
 .theme-pastel {
-  background: linear-gradient(160deg, #fff8eb 0%, #f5f3ff 48%, #ecfdf5 100%);
-  color: #334155;
+  background: linear-gradient(160deg, #ffffff 0%, #fff1f5 52%, #fce7f3 100%);
+  color: #4a2335;
 }
 
 /* Ebeveyn / Ayar teması */
