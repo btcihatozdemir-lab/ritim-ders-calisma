@@ -42,6 +42,10 @@ import {
 import { getDefaultBedtime } from '../utils/morningSleepEngine.js'
 
 const state = reactive(loadState())
+const endOfDaySyncStatus = reactive({
+  grade7: null,
+  grade3: null,
+})
 const nowRef = ref(getEffectiveNow(state.simulation))
 const syncStatus = ref(isSupabaseConfigured ? 'connecting' : 'offline')
 const lastSyncError = ref('')
@@ -108,6 +112,7 @@ function startHeartbeat() {
           hafifGun: Boolean(ex.hafif_gun),
         }
       })
+      applyGunSonuRowsToLocal(snapshot.gunSonuKayitlari, idToKey)
       syncStatus.value = 'live'
       lastSyncAt.value = new Date().toISOString()
     } catch {
@@ -199,6 +204,27 @@ function applyProgramRowsToLocal(rows, profileIdToKey) {
   })
 }
 
+function applyGunSonuRowsToLocal(rows, idToKey) {
+  endOfDaySyncStatus.grade7 = null
+  endOfDaySyncStatus.grade3 = null
+  for (const row of rows || []) {
+    const key = idToKey[row.profil_id]
+    if (!key) continue
+    endOfDaySyncStatus[key] = {
+      submitted: true,
+      tarih: row.tarih,
+      toplamCozulen: Number(row.toplam_cozulen || 0),
+      toplamDogru: Number(row.toplam_dogru || 0),
+      toplamYanlis: Number(row.toplam_yanlis || 0),
+      toplamNet: Number(row.toplam_net || 0),
+      kitapSayfa: Number(row.kitap_sayfa || 0),
+      rotaAktarildi: Boolean(row.rota_aktarildi),
+      rotaAktarimAt: row.rota_aktarim_at || null,
+      guncellendiAt: row.guncellendi_at || null,
+    }
+  }
+}
+
 function applyProfileRowToLocal(p, key) {
   if (key === 'grade7') state.rewards.grade7.xp = Number(p.xp || 0)
   if (key === 'grade3') state.rewards.grade3.stars = Number(p.yildiz || 0)
@@ -265,6 +291,7 @@ async function initSupabaseSync(force = false) {
         if (g.tamamlandi && idx === -1) list.push(g.blok_id)
         if (!g.tamamlandi && idx !== -1) list.splice(idx, 1)
       })
+      applyGunSonuRowsToLocal(snapshot.gunSonuKayitlari, idToKey)
 
       lastSyncAt.value = new Date().toISOString()
     }
@@ -717,6 +744,18 @@ export function useAppState() {
     }
 
     state.endOfDayEntries[key] = saved
+    endOfDaySyncStatus[profileId] = {
+      submitted: true,
+      tarih: todayKey.value,
+      toplamCozulen: Number(summary?.toplam_cozulen || 0),
+      toplamDogru: Number(summary?.toplam_dogru || 0),
+      toplamYanlis: Number(summary?.toplam_yanlis || 0),
+      toplamNet: Number(summary?.toplam_net || 0),
+      kitapSayfa: Number(entry?.kitap_sayfa || 0),
+      rotaAktarildi: Boolean(saved.rota_aktarildi),
+      rotaAktarimAt: saved.rota_aktarim_at || null,
+      guncellendiAt: new Date().toISOString(),
+    }
 
     // Günlük soru ve kitap sayısını otomatik güncelle
     const log = ensureDayLog(profileId)
@@ -743,6 +782,10 @@ export function useAppState() {
         if (state.endOfDayEntries[key]) {
           state.endOfDayEntries[key].rota_aktarildi = true
           state.endOfDayEntries[key].rota_aktarim_at = res.pendingSync.syncedAt || new Date().toISOString()
+        }
+        if (endOfDaySyncStatus[profileId]) {
+          endOfDaySyncStatus[profileId].rotaAktarildi = true
+          endOfDaySyncStatus[profileId].rotaAktarimAt = res.pendingSync.syncedAt || new Date().toISOString()
         }
       }
       lastSyncAt.value = new Date().toISOString()
@@ -789,6 +832,10 @@ export function useAppState() {
       if (state.endOfDayEntries[key]) {
         state.endOfDayEntries[key].rota_aktarildi = true
         state.endOfDayEntries[key].rota_aktarim_at = res.rotaResult.syncedAt || new Date().toISOString()
+      }
+      if (endOfDaySyncStatus[profileId]) {
+        endOfDaySyncStatus[profileId].rotaAktarildi = true
+        endOfDaySyncStatus[profileId].rotaAktarimAt = res.rotaResult.syncedAt || new Date().toISOString()
       }
     }
     return res
@@ -1053,6 +1100,7 @@ export function useAppState() {
 
   return {
     state,
+    endOfDaySyncStatus,
     effectiveNow,
     dayIndex,
     nowMinutes,

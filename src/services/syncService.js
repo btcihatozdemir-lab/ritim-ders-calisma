@@ -109,6 +109,7 @@ export async function fetchFamilySnapshot(aileId = configuredFamilyId, dateKey =
     programBloklari: data.programBloklari || [],
     gunlukGorevler: data.gunlukGorevler || [],
     gunlukIstisnalar: data.gunlukIstisnalar || [],
+    gunSonuKayitlari: data.gunSonuKayitlari || [],
   }
 }
 

@@ -33,6 +33,7 @@ const props = defineProps({
 
 const {
   state,
+  endOfDaySyncStatus,
   effectiveNow,
   dayIndex,
   nowMinutes,
@@ -518,12 +519,23 @@ function testChime() {
         </div>
       </div>
 
-      <!-- Gün Sonu Gönderildi Rozeti -->
+      <!-- Gün Sonu Gönderildi Rozeti (ROTA SUCCESS / GİTMEDİ ayrımıyla) -->
       <div
-        v-else-if="isEndOfDaySubmitted && !showEndOfDay"
-        class="rounded-2xl px-4 py-2.5 border bg-emerald-500/15 border-emerald-400/35 text-emerald-300 flex items-center justify-between gap-2 text-xs font-bold"
+        v-else-if="(isEndOfDaySubmitted || endOfDaySyncStatus[profileId]?.submitted) && !showEndOfDay"
+        class="rounded-2xl px-4 py-2.5 border flex flex-wrap items-center justify-between gap-2 text-xs font-bold"
+        :class="
+          (currentEndOfDayEntry?.rota_aktarildi || endOfDaySyncStatus[profileId]?.rotaAktarildi)
+            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-700 dark:text-emerald-300'
+            : 'bg-rose-500/15 border-rose-400/45 text-rose-700 dark:text-rose-200'
+        "
       >
-        <span>✓ Bugünün gün sonu ROTA kaydı tamamlandı.</span>
+        <span>
+          {{
+            (currentEndOfDayEntry?.rota_aktarildi || endOfDaySyncStatus[profileId]?.rotaAktarildi)
+              ? '✓ Gün sonu kaydedildi • ROTA: SUCCESS'
+              : '⚠️ Gün sonu kaydedildi ama ROTA: GİTMEDİ (Ebeveyne haber ver)'
+          }}
+        </span>
         <button type="button" @click="showEndOfDay = true" class="underline cursor-pointer">Görüntüle / Güncelle</button>
       </div>
 

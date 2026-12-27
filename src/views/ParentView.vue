@@ -16,6 +16,7 @@ const router = useRouter()
 const audio = useAudioAlerts()
 const {
   state,
+  endOfDaySyncStatus,
   dayIndex,
   nowMinutes,
   formattedClock,
@@ -84,6 +85,15 @@ async function handleDisconnectRota(profileId) {
   await disconnectRotaBridge(profileId)
   rotaResultStatus.value[profileId] = ''
   rotaFeedback.value[profileId] = 'Bağlantı iptal edildi; profil artık bağımsız çalışıyor.'
+}
+
+function formatSyncTime(iso) {
+  if (!iso) return ''
+  try {
+    return new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
 }
 
 async function handleRetrySyncRota(profileId) {
@@ -325,6 +335,39 @@ function quickSim(time, simDay = dayIndex.value) {
           <p class="text-xs text-slate-300 mt-2">
             Bugün: <strong>{{ g7TodayLog.completedBlockIds.length }}/{{ g7TodayTotal }} blok</strong> • Çözülen soru: <strong>{{ g7TodayLog.questionsSolved || 0 }}</strong> • Haftalık: {{ g7WeeklySolved }}/{{ g7WeeklyMin }}
           </p>
+          <!-- Kalıcı ROTA Aktarım Durumu (Oğlum) -->
+          <div
+            v-if="endOfDaySyncStatus.grade7?.submitted"
+            class="mt-2.5 rounded-xl px-3 py-1.5 text-[11px] font-bold flex items-center justify-between gap-2 border"
+            :class="
+              endOfDaySyncStatus.grade7.rotaAktarildi
+                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                : 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+            "
+          >
+            <span>
+              {{
+                endOfDaySyncStatus.grade7.rotaAktarildi
+                  ? `ROTA: SUCCESS ✓ (${formatSyncTime(endOfDaySyncStatus.grade7.rotaAktarimAt)})`
+                  : `ROTA: GİTMEDİ ✕ (${endOfDaySyncStatus.grade7.toplamCozulen} soru bekliyor)`
+              }}
+            </span>
+            <button
+              v-if="!endOfDaySyncStatus.grade7.rotaAktarildi"
+              type="button"
+              :disabled="rotaBusy.grade7"
+              @click="handleRetrySyncRota('grade7')"
+              class="underline cursor-pointer shrink-0"
+            >
+              Gönder
+            </button>
+          </div>
+          <div
+            v-else
+            class="mt-2.5 rounded-xl px-3 py-1.5 text-[11px] font-semibold bg-slate-800/80 border border-slate-700 text-slate-400"
+          >
+            ROTA: Bugün henüz gün sonu girilmedi
+          </div>
           <div class="mt-4 flex flex-wrap gap-1.5">
             <span
               v-for="d in DAY_ORDER"
@@ -360,6 +403,39 @@ function quickSim(time, simDay = dayIndex.value) {
           <p class="text-xs text-rose-900/75 mt-2">
             Bugün: <strong>{{ g3TodayLog.completedBlockIds.length }}/{{ g3TodayTotal }} blok</strong> • Çözülen soru: <strong>{{ g3TodayLog.questionsSolved || 0 }}</strong> • Haftalık: {{ g3WeeklySolved }}/{{ g3WeeklyMin }}
           </p>
+          <!-- Kalıcı ROTA Aktarım Durumu (Kızım) -->
+          <div
+            v-if="endOfDaySyncStatus.grade3?.submitted"
+            class="mt-2.5 rounded-xl px-3 py-1.5 text-[11px] font-bold flex items-center justify-between gap-2 border"
+            :class="
+              endOfDaySyncStatus.grade3.rotaAktarildi
+                ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                : 'bg-rose-100 border-rose-300 text-rose-900'
+            "
+          >
+            <span>
+              {{
+                endOfDaySyncStatus.grade3.rotaAktarildi
+                  ? `ROTA: SUCCESS ✓ (${formatSyncTime(endOfDaySyncStatus.grade3.rotaAktarimAt)})`
+                  : `ROTA: GİTMEDİ ✕ (${endOfDaySyncStatus.grade3.toplamCozulen} soru bekliyor)`
+              }}
+            </span>
+            <button
+              v-if="!endOfDaySyncStatus.grade3.rotaAktarildi"
+              type="button"
+              :disabled="rotaBusy.grade3"
+              @click="handleRetrySyncRota('grade3')"
+              class="underline cursor-pointer shrink-0"
+            >
+              Gönder
+            </button>
+          </div>
+          <div
+            v-else
+            class="mt-2.5 rounded-xl px-3 py-1.5 text-[11px] font-semibold bg-white border border-pink-200 text-pink-700/80"
+          >
+            ROTA: Bugün henüz gün sonu girilmedi
+          </div>
           <div class="mt-4 flex flex-wrap gap-1.5">
             <span
               v-for="d in DAY_ORDER"
@@ -825,6 +901,31 @@ function quickSim(time, simDay = dayIndex.value) {
                   Bağla
                 </button>
               </form>
+            </div>
+
+            <!-- Bugünün Kalıcı ROTA Aktarım Durumu (her yenilemede DB'den gelir!) -->
+            <div
+              v-if="endOfDaySyncStatus[pKey]?.submitted"
+              class="rounded-xl px-3 py-2 text-[11px] font-bold border flex items-center justify-between gap-2"
+              :class="
+                endOfDaySyncStatus[pKey].rotaAktarildi
+                  ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                  : 'bg-rose-100 border-rose-300 text-rose-900'
+              "
+            >
+              <span>
+                {{
+                  endOfDaySyncStatus[pKey].rotaAktarildi
+                    ? `Bugün (${endOfDaySyncStatus[pKey].toplamCozulen} soru, ${endOfDaySyncStatus[pKey].kitapSayfa} sf) → ROTA: SUCCESS ✓ ${formatSyncTime(endOfDaySyncStatus[pKey].rotaAktarimAt)}`
+                    : `Bugün (${endOfDaySyncStatus[pKey].toplamCozulen} soru, ${endOfDaySyncStatus[pKey].kitapSayfa} sf) → ROTA: GİTMEDİ ✕`
+                }}
+              </span>
+            </div>
+            <div
+              v-else
+              class="rounded-xl px-3 py-1.5 text-[11px] font-semibold bg-white border border-slate-200 text-slate-500"
+            >
+              Bugün henüz gün sonu kaydı girilmedi.
             </div>
 
             <div
