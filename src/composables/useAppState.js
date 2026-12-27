@@ -19,6 +19,9 @@ import {
   replaceScheduleFromAi,
   subscribeFamilyRealtime,
   pushEndOfDayEntry,
+  pairRotaOnServer,
+  disconnectRotaOnServer,
+  syncPendingRotaOnServer,
   pushRotaBagliStatus,
   pushLiveStatus,
   pushDailyException,
@@ -200,10 +203,11 @@ function applyProfileRowToLocal(p, key) {
   if (key === 'grade7') state.rewards.grade7.xp = Number(p.xp || 0)
   if (key === 'grade3') state.rewards.grade3.stars = Number(p.yildiz || 0)
 
-  if ('rota_bagli' in p) {
+  if ('rota_bagli' in p || 'rota_token_hazir' in p) {
     state.rotaBridge[key] = {
       ...state.rotaBridge[key],
       rotaBagli: Boolean(p.rota_bagli),
+      tokenReady: 'rota_token_hazir' in p ? Boolean(p.rota_token_hazir) : Boolean(state.rotaBridge[key]?.tokenReady),
     }
   }
 
@@ -664,24 +668,52 @@ export function useAppState() {
 
   async function saveEndOfDayEntry(profileId, entry, summary) {
     const key = `${profileId}:${todayKey.value}`
-    const bridge = state.rotaBridge?.[profileId] || { rotaBagli: false, bridgeToken: null }
+    const dbProfilId = state.dbProfileIds[profileId]
 
-    const rotaResult = await syncEndOfDayToRota({
-      rotaBagli: bridge.rotaBagli,
-      bridgeToken: bridge.bridgeToken,
-      entry,
-      profileId,
-    })
-
-    const saved = {
+    let rotaResult = null
+    let saved = {
       ...entry,
       tarih: todayKey.value,
       toplam_cozulen: summary.toplam_cozulen,
       toplam_dogru: summary.toplam_dogru,
       toplam_yanlis: summary.toplam_yanlis,
       toplam_net: summary.toplam_net,
-      rota_aktarildi: Boolean(rotaResult?.ok && !rotaResult?.skipped),
-      rota_aktarim_at: rotaResult?.syncedAt || null,
+      rota_aktarildi: false,
+      rota_aktarim_at: null,
+    }
+
+    if (isSupabaseConfigured && dbProfilId) {
+      // Sunucu tarafı (ritim-sync): Supabase kaydı + ROTA oku-birleştir-yaz tek seferde
+      // (Token cihazlar arası kaybolmaz, CORS sorunu olmaz!)
+      try {
+        const res = await pushEndOfDayEntry(dbProfilId, saved, summary, todayKey.value)
+        rotaResult = res?.rotaResult || null
+        if (rotaResult?.ok && !rotaResult?.skipped) {
+          saved.rota_aktarildi = true
+          saved.rota_aktarim_at = rotaResult.syncedAt || new Date().toISOString()
+        }
+        lastSyncAt.value = new Date().toISOString()
+      } catch (err) {
+        lastSyncError.value = err?.message || 'Gün sonu kaydı Supabase’e yazılamadı.'
+        rotaResult = {
+          ok: false,
+          skipped: true,
+          error: lastSyncError.value,
+          message: lastSyncError.value,
+        }
+      }
+    } else {
+      const bridge = state.rotaBridge?.[profileId] || { rotaBagli: false, bridgeToken: null }
+      rotaResult = await syncEndOfDayToRota({
+        rotaBagli: bridge.rotaBagli,
+        bridgeToken: bridge.bridgeToken,
+        entry,
+        profileId,
+      })
+      if (rotaResult?.ok && !rotaResult?.skipped) {
+        saved.rota_aktarildi = true
+        saved.rota_aktarim_at = rotaResult.syncedAt || new Date().toISOString()
+      }
     }
 
     state.endOfDayEntries[key] = saved
@@ -692,49 +724,74 @@ export function useAppState() {
     if (Number(entry.kitap_sayfa) > 0) log.readingPages = Number(entry.kitap_sayfa)
     log.rotaDone = true
 
-    const dbProfilId = state.dbProfileIds[profileId]
-    if (isSupabaseConfigured && dbProfilId) {
-      try {
-        await pushEndOfDayEntry(dbProfilId, saved, summary, todayKey.value)
-        lastSyncAt.value = new Date().toISOString()
-      } catch (err) {
-        lastSyncError.value = err?.message || 'Gün sonu kaydı Supabase’e yazılamadı.'
-      }
-    }
-
     return { saved, rotaResult }
   }
 
   async function connectRotaBridge(profileId, sixDigitCode) {
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      const res = await pairRotaOnServer(dbProfilId, sixDigitCode, todayKey.value)
+      if (!res?.ok) return res
+      state.rotaBridge[profileId] = {
+        rotaBagli: true,
+        tokenReady: true,
+        bridgeToken: null, // Token yalnızca sunucuda tutulur
+        pairedAt: res.pairedAt || new Date().toISOString(),
+      }
+      if (res.pendingSync?.ok) {
+        const key = `${profileId}:${todayKey.value}`
+        if (state.endOfDayEntries[key]) {
+          state.endOfDayEntries[key].rota_aktarildi = true
+          state.endOfDayEntries[key].rota_aktarim_at = res.pendingSync.syncedAt || new Date().toISOString()
+        }
+      }
+      lastSyncAt.value = new Date().toISOString()
+      return res
+    }
+
     const res = await pairWithRotaCode(profileId, sixDigitCode)
     if (!res.ok) return res
 
     state.rotaBridge[profileId] = {
       rotaBagli: true,
+      tokenReady: true,
       bridgeToken: res.bridgeToken,
       pairedAt: new Date().toISOString(),
-    }
-
-    const dbProfilId = state.dbProfileIds[profileId]
-    if (isSupabaseConfigured && dbProfilId) {
-      await pushRotaBagliStatus(dbProfilId, true).catch(() => {})
     }
     return res
   }
 
   async function disconnectRotaBridge(profileId) {
-    const current = state.rotaBridge[profileId]
-    await revokeRotaBridge(current?.bridgeToken)
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      await disconnectRotaOnServer(dbProfilId).catch(() => {})
+    } else {
+      const current = state.rotaBridge[profileId]
+      await revokeRotaBridge(current?.bridgeToken)
+    }
     state.rotaBridge[profileId] = {
       rotaBagli: false,
+      tokenReady: false,
       bridgeToken: null,
       pairedAt: null,
     }
-    const dbProfilId = state.dbProfileIds[profileId]
-    if (isSupabaseConfigured && dbProfilId) {
-      await pushRotaBagliStatus(dbProfilId, false).catch(() => {})
-    }
     return { ok: true }
+  }
+
+  async function retrySyncTodayToRota(profileId, dateKey = todayKey.value) {
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (!isSupabaseConfigured || !dbProfilId) {
+      return { ok: false, error: 'Supabase bağlantısı aktif değil.' }
+    }
+    const res = await syncPendingRotaOnServer(dbProfilId, dateKey)
+    if (res?.ok && res?.rotaResult?.ok) {
+      const key = `${profileId}:${dateKey}`
+      if (state.endOfDayEntries[key]) {
+        state.endOfDayEntries[key].rota_aktarildi = true
+        state.endOfDayEntries[key].rota_aktarim_at = res.rotaResult.syncedAt || new Date().toISOString()
+      }
+    }
+    return res
   }
 
   function addQuestions(profileId, delta) {
@@ -1040,6 +1097,7 @@ export function useAppState() {
     saveEndOfDayEntry,
     connectRotaBridge,
     disconnectRotaBridge,
+    retrySyncTodayToRota,
     addQuestions,
     incrementMetric,
     toggleRota,

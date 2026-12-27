@@ -1,6 +1,6 @@
 import { mergeRotaDayPayload, mergeRotaNativeDayPayload } from '../utils/endOfDayLogic.js'
 
-const ROTA_API_BASE = import.meta.env.VITE_ROTA_API_URL?.trim() || ''
+const ROTA_API_BASE = (import.meta.env.VITE_ROTA_API_URL?.trim() || '').replace(/\/+$/, '')
 export const isRotaLiveApiConfigured = Boolean(ROTA_API_BASE)
 
 /**

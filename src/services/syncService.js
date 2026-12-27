@@ -223,10 +223,49 @@ export async function replaceScheduleFromAi(profilId, aiBlocks, targetGunNos = n
 
 /**
  * Gün Sonu formunu Supabase `gun_sonu_kayitlari` tablosuna tam liste olarak kaydeder.
+ * Sunucu tarafında (`ritim-sync`) ROTA bağlıysa ve token hazırsa otomatik olarak
+ * `https://api.okulotomasyon.com/rota/cetele/bugun` adresine oku-birleştir-yaz yapar.
  */
 export async function pushEndOfDayEntry(profilId, entry, summary, dateKey = getDateKey()) {
   if (!isSupabaseConfigured || !profilId) return null
   return invokeRitimSync('upsert-end-of-day', { profilId, dateKey, entry, summary })
+}
+
+/**
+ * 6 haneli tek seferlik kod ile sunucu tarafında ROTA eşleştirmesi yapar.
+ * Token `profiller.rota_bridge_token` alanında güvenli saklanır; tarayıcıya hiç dönmez.
+ */
+export async function pairRotaOnServer(profilId, kod, dateKey = getDateKey()) {
+  if (!isSupabaseConfigured || !profilId) return { ok: false, error: 'Supabase bağlı değil.' }
+  try {
+    return await invokeRitimSync('pair-rota', { profilId, kod, dateKey })
+  } catch (err) {
+    return { ok: false, error: err?.message || 'ROTA eşleştirme hatası.' }
+  }
+}
+
+/**
+ * Sunucu tarafında ROTA köprü bağlantısını iptal eder ve token'ı temizler.
+ */
+export async function disconnectRotaOnServer(profilId) {
+  if (!isSupabaseConfigured || !profilId) return { ok: true }
+  try {
+    return await invokeRitimSync('disconnect-rota', { profilId })
+  } catch (err) {
+    return { ok: false, error: err?.message || 'ROTA bağlantı iptal hatası.' }
+  }
+}
+
+/**
+ * Belirtilen gün için bekleyen (rota_aktarildi = false) gün sonu kaydını sunucudan ROTA'ya gönderir.
+ */
+export async function syncPendingRotaOnServer(profilId, dateKey = getDateKey()) {
+  if (!isSupabaseConfigured || !profilId) return { ok: false, error: 'Supabase bağlı değil.' }
+  try {
+    return await invokeRitimSync('sync-rota-pending', { profilId, dateKey })
+  } catch (err) {
+    return { ok: false, error: err?.message || 'ROTA aktarım hatası.' }
+  }
 }
 
 /**

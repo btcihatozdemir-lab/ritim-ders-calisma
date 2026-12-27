@@ -208,12 +208,14 @@ async function handleSubmit() {
       summary: summary.value,
       onDone: (res) => {
         saveNotice.value = 'Gün sonu kaydı başarıyla gönderildi!'
-        if (res?.rotaResult?.message) {
+        if (res?.rotaResult?.error) {
+          rotaNotice.value = res.rotaResult.error
+        } else if (res?.rotaResult?.message) {
           rotaNotice.value = res.rotaResult.message
         }
         setTimeout(() => {
           emit('close')
-        }, 900)
+        }, res?.rotaResult?.error ? 2200 : 900)
       },
     })
   } finally {

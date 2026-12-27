@@ -52,6 +52,7 @@ const {
   importAiScheduleBlocks,
   connectRotaBridge,
   disconnectRotaBridge,
+  retrySyncTodayToRota,
 } = useAppState()
 
 // Opsiyonel ROTA 6 haneli kod eşleştirme (mail eşleştirmesi YOK)
@@ -78,6 +79,21 @@ async function handlePairRota(profileId) {
 async function handleDisconnectRota(profileId) {
   await disconnectRotaBridge(profileId)
   rotaFeedback.value[profileId] = 'Bağlantı iptal edildi; profil artık bağımsız çalışıyor.'
+}
+
+async function handleRetrySyncRota(profileId) {
+  rotaBusy.value[profileId] = true
+  rotaFeedback.value[profileId] = ''
+  try {
+    const res = await retrySyncTodayToRota(profileId)
+    if (res?.ok && res?.rotaResult?.ok) {
+      rotaFeedback.value[profileId] = res.rotaResult.message || 'Bugünkü kayıt ROTA’ya gönderildi!'
+    } else {
+      rotaFeedback.value[profileId] = res?.rotaResult?.error || res?.error || 'ROTA aktarımı başarısız.'
+    }
+  } finally {
+    rotaBusy.value[profileId] = false
+  }
 }
 
 // Faz 2.5: Trafik ışığı, mazeret kalkanı, geçmiş kilitli blok onayı ve ortak ödül
@@ -737,43 +753,70 @@ function quickSim(time, simDay = dayIndex.value) {
               </span>
               <span
                 class="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                :class="state.rotaBridge?.[pKey]?.rotaBagli ? 'bg-emerald-200 text-emerald-900' : 'bg-slate-200 text-slate-700'"
+                :class="
+                  state.rotaBridge?.[pKey]?.rotaBagli && state.rotaBridge?.[pKey]?.tokenReady !== false
+                    ? 'bg-emerald-200 text-emerald-900'
+                    : state.rotaBridge?.[pKey]?.rotaBagli
+                      ? 'bg-amber-200 text-amber-900'
+                      : 'bg-slate-200 text-slate-700'
+                "
               >
-                {{ state.rotaBridge?.[pKey]?.rotaBagli ? 'ROTA Bağlı' : 'Bağımsız' }}
+                {{
+                  state.rotaBridge?.[pKey]?.rotaBagli && state.rotaBridge?.[pKey]?.tokenReady !== false
+                    ? 'ROTA Bağlı'
+                    : state.rotaBridge?.[pKey]?.rotaBagli
+                      ? 'Yeniden Kod Gerekli'
+                      : 'Bağımsız'
+                }}
               </span>
             </div>
 
-            <div v-if="state.rotaBridge?.[pKey]?.rotaBagli" class="flex items-center justify-between gap-2">
+            <div v-if="state.rotaBridge?.[pKey]?.rotaBagli && state.rotaBridge?.[pKey]?.tokenReady !== false" class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-[11px] text-emerald-800">
-                Oku-birleştir-yaz & ilk kelime kuralı aktif.
+                Sunucu köprüsü hazır (oku-birleştir-yaz aktif).
               </span>
-              <button
-                type="button"
-                @click="handleDisconnectRota(pKey)"
-                class="rounded-xl px-3 py-1.5 text-[11px] font-bold bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
-              >
-                Bağlantıyı İptal Et
-              </button>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  :disabled="rotaBusy[pKey]"
+                  @click="handleRetrySyncRota(pKey)"
+                  class="rounded-xl px-3 py-1.5 text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                >
+                  Bugünü ROTA’ya Gönder
+                </button>
+                <button
+                  type="button"
+                  @click="handleDisconnectRota(pKey)"
+                  class="rounded-xl px-3 py-1.5 text-[11px] font-bold bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                >
+                  İptal
+                </button>
+              </div>
             </div>
 
-            <form v-else @submit.prevent="handlePairRota(pKey)" class="flex items-center gap-2">
-              <input
-                v-model="rotaCodes[pKey]"
-                type="text"
-                inputmode="numeric"
-                maxlength="6"
-                pattern="\d{6}"
-                placeholder="6 haneli kod"
-                class="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs tabular-nums bg-white"
-              />
-              <button
-                type="submit"
-                :disabled="rotaBusy[pKey]"
-                class="rounded-xl px-3.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
-              >
-                Bağla
-              </button>
-            </form>
+            <div v-else class="space-y-2">
+              <p v-if="state.rotaBridge?.[pKey]?.rotaBagli" class="text-[11px] font-semibold text-amber-800">
+                Eski bağlantıdan token eksik. ROTA’dan yeni 6 haneli kod alıp bağlayın — bekleyen bugünkü kayıt otomatik gönderilir.
+              </p>
+              <form @submit.prevent="handlePairRota(pKey)" class="flex items-center gap-2">
+                <input
+                  v-model="rotaCodes[pKey]"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="6"
+                  pattern="\d{6}"
+                  placeholder="6 haneli kod"
+                  class="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs tabular-nums bg-white"
+                />
+                <button
+                  type="submit"
+                  :disabled="rotaBusy[pKey]"
+                  class="rounded-xl px-3.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
+                >
+                  Bağla
+                </button>
+              </form>
+            </div>
 
             <p v-if="rotaFeedback[pKey]" class="text-[11px] font-semibold text-slate-700">
               {{ rotaFeedback[pKey] }}
