@@ -353,7 +353,30 @@ function testChime() {
       :wake-time="wakeTimeStr"
     />
 
-    <div class="relative z-10 max-w-5xl mx-auto px-4 pt-4 sm:pt-6 space-y-4 sm:space-y-5">
+    <!-- Her Zaman Üstte Kalan Sabit Header Kartı (uyku ekranı z-50 ile üstünü örter) -->
+    <div
+      v-if="!sleepScreenActive"
+      class="fixed top-0 left-0 right-0 z-30 px-2 sm:px-4 pt-2 pb-1 pointer-events-none"
+      style="padding-top: max(0.5rem, env(safe-area-inset-top));"
+    >
+      <div class="max-w-5xl mx-auto pointer-events-auto">
+        <CircularTimer
+          :block-info="activeInfo"
+          :theme="effectiveTheme"
+          :is-quiet="quietModeActive"
+          :current-time-label="formattedClock"
+          :active-access="activeBlockAccess"
+          :is-completed="Boolean(activeInfo.active && dayLog.completedBlockIds.includes(activeInfo.active.id))"
+          :is-parent-approved="Boolean(activeInfo.active && (dayLog.parentApprovedBlockIds || []).includes(activeInfo.active.id))"
+          @toggle-complete="handleToggleComplete"
+        />
+      </div>
+    </div>
+
+    <div
+      class="relative z-10 max-w-5xl mx-auto px-4 space-y-4 sm:space-y-5"
+      :class="!sleepScreenActive ? 'pt-[176px] sm:pt-[148px]' : 'pt-4 sm:pt-6'"
+    >
       <!-- iOS 15.8 / Mobil Tek Dokunuş Ses Kilidi Açıcı -->
       <div
         v-if="!audio.audioUnlocked.value && !quietModeActive"
@@ -554,21 +577,7 @@ function testChime() {
         @close="!isEndOfDayForced && (showEndOfDay = false)"
       />
 
-      <!-- Her Zaman Üstte Kalan Sabit Zaman Sayacı & Görev Onay Kartı -->
-      <div class="sticky top-2 z-30">
-        <CircularTimer
-          :block-info="activeInfo"
-          :theme="effectiveTheme"
-          :is-quiet="quietModeActive"
-          :current-time-label="formattedClock"
-          :active-access="activeBlockAccess"
-          :is-completed="Boolean(activeInfo.active && dayLog.completedBlockIds.includes(activeInfo.active.id))"
-          :is-parent-approved="Boolean(activeInfo.active && (dayLog.parentApprovedBlockIds || []).includes(activeInfo.active.id))"
-          @toggle-complete="handleToggleComplete"
-        />
-      </div>
-
-      <!-- Ana 2 Sütunlu Grid (Sabit sayaç kartının altından kaydırılır) -->
+      <!-- Ana 2 Sütunlu Grid (Sabit üst sayaç kartının altından kaydırılır) -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         <!-- Sol Sütun: Odak Kronometresi + Sessiz Yardım -->
         <div class="lg:col-span-5 space-y-4">
