@@ -447,28 +447,63 @@ function submitInlineReading() {
                 :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
               />
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              <input
-                v-model="trWord.kelime"
-                type="text"
-                placeholder="Türkçe kelime"
-                class="rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
-                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
-              />
-              <input
-                v-model="ingWord.kelime"
-                type="text"
-                placeholder="English word"
-                class="rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
-                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
-              />
-              <input
-                v-model="idiom.ifade"
-                type="text"
-                placeholder="Atasözü / Deyim"
-                class="rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
-                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
-              />
+
+            <label class="inline-flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
+              <input v-model="bookFinished" type="checkbox" class="accent-emerald-500 w-3.5 h-3.5" />
+              <span>Kitabı bitirdim 🎉</span>
+            </label>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div class="space-y-1">
+                <input
+                  v-model="trWord.kelime"
+                  type="text"
+                  placeholder="Türkçe kelime"
+                  class="w-full rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+                <input
+                  v-model="trWord.anlam"
+                  type="text"
+                  placeholder="Anlamı"
+                  class="w-full rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <input
+                  v-model="ingWord.kelime"
+                  type="text"
+                  placeholder="English word"
+                  class="w-full rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+                <input
+                  v-model="ingWord.anlam"
+                  type="text"
+                  placeholder="Türkçe anlamı"
+                  class="w-full rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <input
+                  v-model="idiom.ifade"
+                  type="text"
+                  placeholder="Atasözü / Deyim"
+                  class="w-full rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+                <input
+                  v-model="idiom.anlam"
+                  type="text"
+                  placeholder="Anlamı"
+                  class="w-full rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+              </div>
             </div>
             <div v-if="inlineError" class="text-[11px] font-bold text-rose-400">⚠️ {{ inlineError }}</div>
             <button
@@ -514,7 +549,7 @@ function submitInlineReading() {
 
       <!-- Kart İçi Sağ Tarafa Yaslı Dikey Aksiyon Butonları -->
       <div
-        class="shrink-0 w-[68px] sm:w-[76px] pl-2.5 sm:pl-3 border-l flex flex-col justify-between gap-1.5"
+        class="shrink-0 w-[72px] sm:w-[80px] pl-2.5 sm:pl-3 border-l flex flex-col justify-between gap-1.5"
         :class="
           isQuiet
             ? 'border-indigo-400/20'
