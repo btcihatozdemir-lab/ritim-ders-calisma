@@ -1,16 +1,20 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatCountdown } from '../utils/timeEngine.js'
+import { DEFAULT_SUBJECTS, calculateNet } from '../utils/endOfDayLogic.js'
+import { validateSlotQuestionRows } from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
 
 const props = defineProps({
   blockInfo: { type: Object, required: true },
+  profileId: { type: String, default: 'grade7' },
   theme: { type: String, default: 'dark' }, // 'dark' | 'pastel'
   isQuiet: { type: Boolean, default: false },
   currentTimeLabel: { type: String, default: '' },
   activeAccess: { type: Object, default: null },
   isCompleted: { type: Boolean, default: false },
   isParentApproved: { type: Boolean, default: false },
+  draft: { type: Object, default: () => ({ slotLogs: {} }) },
   // Kart içi sağ tarafa yaslı dikey hızlı aksiyon durumları
   helpRequested: { type: Boolean, default: false },
   rotaSubmitted: { type: Boolean, default: false },
@@ -21,6 +25,8 @@ const props = defineProps({
 
 const emit = defineEmits([
   'toggle-complete',
+  'save-slot-questions',
+  'save-reading-words',
   'help',
   'toggle-rota-form',
   'toggle-buffer',
@@ -60,6 +66,24 @@ const canApproveNow = computed(() => {
   return Boolean(props.activeAccess?.canComplete)
 })
 
+// Aktif bloğun ROTA veri türü ('questions' | 'reading' | 'rota' | 'simple')
+const blockDataMode = computed(() => {
+  const b = props.blockInfo.active
+  if (!b) return 'none'
+  if (b.category === 'questions' || b.category === 'exam') return 'questions'
+  if (b.category === 'reading') return 'reading'
+  if (b.category === 'rota') return 'rota'
+  // Başlıkta kitap/kelime geçiyorsa yine okuma modunu aç
+  const titleLower = String(b.title || '').toLocaleLowerCase('tr-TR')
+  if (titleLower.includes('kitap') || titleLower.includes('kelime') || titleLower.includes('atasözü')) {
+    return 'reading'
+  }
+  if (titleLower.includes('soru') || titleLower.includes('deneme')) {
+    return 'questions'
+  }
+  return 'simple'
+})
+
 const approveButtonLabel = computed(() => {
   if (props.isParentApproved) return 'Ebeveyn Onaylı ✓'
   if (props.isCompleted) return 'Tamamlandı ✓'
@@ -68,14 +92,125 @@ const approveButtonLabel = computed(() => {
     return props.activeAccess.label || 'Son 5 dk açılacak'
   }
   if (props.activeAccess?.status === 'locked_past') return 'Ebeveyn Onayı Bekliyor'
+  if (blockDataMode.value === 'rota') return 'Gün Sonu Özetini Onayla & Gönder'
   if (props.activeAccess?.canComplete) return 'Bu Saati Onayla'
   return 'Onay Kilitli'
 })
+
+// Soru Çözümü yerel satırları (yalnızca aktif blok 'questions' ve son 5 dk açıldığında gösterilir)
+const subjects = computed(() => DEFAULT_SUBJECTS[props.profileId] || DEFAULT_SUBJECTS.grade7)
+const questionRows = ref([])
+const inlineError = ref('')
+
+// Kitap & Kelime yerel alanları (yalnızca aktif blok 'reading' ve son 5 dk açıldığında gösterilir)
+const bookTitle = ref('')
+const bookPages = ref('')
+const bookFinished = ref(false)
+const trWord = ref({ kelime: '', anlam: '' })
+const ingWord = ref({ kelime: '', anlam: '' })
+const idiom = ref({ ifade: '', anlam: '' })
+
+function syncInlineFields() {
+  const b = props.blockInfo.active
+  inlineError.value = ''
+  const existing = b?.id ? props.draft?.slotLogs?.[b.id]?.rows : null
+  if (Array.isArray(existing) && existing.length > 0) {
+    questionRows.value = existing.map((r) => ({ ...r }))
+  } else {
+    questionRows.value = [{ ders: subjects.value[0], cozulen: '', dogru: '', yanlis: '' }]
+  }
+  bookTitle.value = props.draft?.kitap_adi || ''
+  bookPages.value = props.draft?.kitap_sayfa || ''
+  bookFinished.value = Boolean(props.draft?.kitap_bitti)
+  trWord.value = props.draft?.tr_kelimeler?.[0] ? { ...props.draft.tr_kelimeler[0] } : { kelime: '', anlam: '' }
+  ingWord.value = props.draft?.ing_kelimeler?.[0] ? { ...props.draft.ing_kelimeler[0] } : { kelime: '', anlam: '' }
+  idiom.value = props.draft?.atasozu_deyimler?.[0] ? { ...props.draft.atasozu_deyimler[0] } : { ifade: '', anlam: '' }
+}
+
+watch(() => props.blockInfo.active?.id, syncInlineFields, { immediate: true })
+
+function isSubjectDisabled(subject, currentIdx) {
+  return questionRows.value.some((r, idx) => idx !== currentIdx && r.ders === subject)
+}
+
+function addQuestionRow() {
+  const used = new Set(questionRows.value.map((r) => r.ders))
+  const next = subjects.value.find((s) => !used.has(s))
+  if (!next) {
+    inlineError.value = 'Tüm dersler zaten eklendi.'
+    return
+  }
+  questionRows.value.push({ ders: next, cozulen: '', dogru: '', yanlis: '' })
+  inlineError.value = ''
+}
+
+function removeQuestionRow(idx) {
+  if (questionRows.value.length <= 1) return
+  questionRows.value.splice(idx, 1)
+  inlineError.value = ''
+}
+
+function rowBos(row) {
+  const s = Math.max(0, Number(row.cozulen) || 0)
+  const d = Math.max(0, Number(row.dogru) || 0)
+  const y = Math.max(0, Number(row.yanlis) || 0)
+  return Math.max(0, s - d - y)
+}
+
+function rowNet(row) {
+  return calculateNet(Number(row.dogru) || 0, Number(row.yanlis) || 0, props.profileId)
+}
+
+function submitInlineQuestions() {
+  inlineError.value = ''
+  const normalized = questionRows.value.map((r) => ({
+    ders: r.ders,
+    cozulen: Number(r.cozulen),
+    dogru: Number(r.dogru || 0),
+    yanlis: Number(r.yanlis || 0),
+  }))
+  const check = validateSlotQuestionRows(normalized)
+  if (!check.ok) {
+    inlineError.value = check.error
+    return
+  }
+  emit('save-slot-questions', {
+    slotKey: props.blockInfo.active?.id || 'general',
+    block: props.blockInfo.active,
+    rows: normalized,
+  })
+}
+
+function submitInlineReading() {
+  inlineError.value = ''
+  const pages = Math.max(0, Math.floor(Number(bookPages.value) || 0))
+  const hasBook = pages > 0 || String(bookTitle.value || '').trim().length > 0
+  const hasWord = String(trWord.value.kelime || '').trim().length > 0
+    || String(ingWord.value.kelime || '').trim().length > 0
+    || String(idiom.value.ifade || '').trim().length > 0
+
+  if (!hasBook && !hasWord) {
+    inlineError.value = 'En azından okunan sayfa veya 1 kelime/deyim girmelisin.'
+    return
+  }
+
+  emit('save-reading-words', {
+    block: props.blockInfo.active,
+    data: {
+      kitap_adi: String(bookTitle.value || '').trim(),
+      kitap_sayfa: pages,
+      kitap_bitti: Boolean(bookFinished.value),
+      tr_kelimeler: String(trWord.value.kelime || '').trim() ? [{ ...trWord.value }] : [],
+      ing_kelimeler: String(ingWord.value.kelime || '').trim() ? [{ ...ingWord.value }] : [],
+      atasozu_deyimler: String(idiom.value.ifade || '').trim() ? [{ ...idiom.value, tur: 'deyim' }] : [],
+    },
+  })
+}
 </script>
 
 <template>
   <div
-    class="rounded-3xl p-3.5 sm:p-4 transition-all duration-500 border backdrop-blur-md shadow-xl"
+    class="rounded-3xl p-3.5 sm:p-4 transition-all duration-500 border backdrop-blur-md shadow-xl max-h-[82vh] overflow-y-auto"
     :class="[
       isQuiet
         ? 'bg-indigo-950/92 border-indigo-400/35 text-indigo-100'
@@ -85,7 +220,7 @@ const approveButtonLabel = computed(() => {
     ]"
   >
     <div class="flex items-stretch gap-3 sm:gap-4">
-      <!-- Sol + Orta Alan: Sayaç + Net Görev Açıklaması + Onay Butonu -->
+      <!-- Sol + Orta Alan: Sayaç + Net Görev Açıklaması + (Son 5 dk açılan) Veri / Onay Alanı -->
       <div class="min-w-0 flex-1 flex flex-col justify-between gap-3">
         <div class="flex items-center gap-3 sm:gap-4">
           <!-- Kompakt Dairesel Sayaç -->
@@ -180,33 +315,204 @@ const approveButtonLabel = computed(() => {
           </div>
         </div>
 
-        <!-- O Saate Ait Onay Butonu -->
-        <button
-          v-if="blockInfo.active"
-          type="button"
-          :disabled="!canApproveNow"
-          @click="canApproveNow && emit('toggle-complete', blockInfo.active)"
-          class="w-full rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-          :class="[
-            isCompleted || isParentApproved
-              ? 'bg-emerald-500 text-white shadow-sm'
-              : canApproveNow
-                ? theme === 'pastel' && !isQuiet
-                  ? 'bg-pink-500 hover:bg-pink-600 text-white shadow-md shadow-pink-200'
-                  : 'bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-md'
-                : isQuiet
-                  ? 'bg-indigo-900/70 text-indigo-300 border border-indigo-400/25 opacity-80'
-                  : theme === 'pastel'
-                    ? 'bg-pink-50 text-pink-400 border border-pink-200 opacity-90'
-                    : 'bg-slate-800 text-slate-400 border border-slate-700 opacity-90'
-          ]"
-        >
-          <Icons :name="isCompleted || isParentApproved || canApproveNow ? 'check' : 'clock'" :size="15" />
-          <span>{{ approveButtonLabel }}</span>
-        </button>
+        <!-- ===== SON 5 DK AÇILAN BÖLÜM: BLOĞA GÖRE ROTA GİRİŞİ VEYA ONAY ===== -->
+        <template v-if="blockInfo.active">
+          <!-- 1) Soru Çözümü / Deneme bloğu + son 5 dk açıldıysa -->
+          <div
+            v-if="canApproveNow && blockDataMode === 'questions'"
+            class="rounded-2xl p-3 border space-y-2.5"
+            :class="theme === 'pastel' && !isQuiet ? 'bg-pink-50/70 border-pink-200' : 'bg-slate-800/75 border-slate-600/70'"
+          >
+            <p class="text-[11px] font-bold opacity-85">
+              📝 Bu bloğun soru sonuçlarını gir ve onayla (farklı saatler gün sonunda otomatik toplanır):
+            </p>
+
+            <div
+              v-for="(row, idx) in questionRows"
+              :key="idx"
+              class="grid grid-cols-2 sm:grid-cols-12 gap-1.5 items-end"
+            >
+              <div class="col-span-2 sm:col-span-3">
+                <label class="block text-[9px] font-bold opacity-70 mb-0.5">Ders</label>
+                <select
+                  v-model="row.ders"
+                  class="w-full rounded-lg px-2 py-1.5 text-[11px] font-semibold border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                >
+                  <option
+                    v-for="subj in subjects"
+                    :key="subj"
+                    :value="subj"
+                    :disabled="isSubjectDisabled(subj, idx)"
+                  >
+                    {{ subj }}
+                  </option>
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[9px] font-bold opacity-70 mb-0.5">Soru</label>
+                <input
+                  v-model="row.cozulen"
+                  type="number"
+                  min="0"
+                  inputmode="numeric"
+                  placeholder="0"
+                  class="w-full rounded-lg px-2 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[9px] font-bold opacity-70 mb-0.5">Doğru</label>
+                <input
+                  v-model="row.dogru"
+                  type="number"
+                  min="0"
+                  inputmode="numeric"
+                  placeholder="0"
+                  class="w-full rounded-lg px-2 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[9px] font-bold opacity-70 mb-0.5">Yanlış</label>
+                <input
+                  v-model="row.yanlis"
+                  type="number"
+                  min="0"
+                  inputmode="numeric"
+                  placeholder="0"
+                  class="w-full rounded-lg px-2 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
+                  :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+                />
+              </div>
+              <div class="col-span-2 sm:col-span-3 flex items-center justify-between gap-1 text-[10px] font-bold tabular-nums pb-1">
+                <span>Boş:{{ rowBos(row) }} <span class="text-emerald-400">N:{{ rowNet(row) }}</span></span>
+                <button
+                  v-if="questionRows.length > 1"
+                  type="button"
+                  @click="removeQuestionRow(idx)"
+                  class="text-rose-400 font-bold px-1.5 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div v-if="inlineError" class="text-[11px] font-bold text-rose-400">⚠️ {{ inlineError }}</div>
+
+            <div class="flex flex-wrap gap-2">
+              <button
+                type="button"
+                @click="addQuestionRow"
+                class="rounded-xl px-3 py-2 text-[11px] font-bold border cursor-pointer"
+                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-300 text-pink-800' : 'bg-slate-900 border-slate-600 text-slate-200'"
+              >
+                + Satır Ekle
+              </button>
+              <button
+                type="button"
+                @click="submitInlineQuestions"
+                class="flex-1 rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer"
+                :class="theme === 'pastel' && !isQuiet ? 'bg-pink-500 text-white' : 'bg-sky-400 text-slate-950'"
+              >
+                Kaydet & Bu Saati Onayla ✓
+              </button>
+            </div>
+          </div>
+
+          <!-- 2) Kitap + Kelime + Atasözü bloğu + son 5 dk açıldıysa -->
+          <div
+            v-else-if="canApproveNow && blockDataMode === 'reading'"
+            class="rounded-2xl p-3 border space-y-2.5"
+            :class="theme === 'pastel' && !isQuiet ? 'bg-pink-50/70 border-pink-200' : 'bg-slate-800/75 border-slate-600/70'"
+          >
+            <p class="text-[11px] font-bold opacity-85">
+              📖 Kitap, sayfa ve öğrendiğin kelimeleri gir ve onayla:
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              <input
+                v-model="bookTitle"
+                type="text"
+                placeholder="Kitap adı"
+                class="sm:col-span-2 rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+              />
+              <input
+                v-model="bookPages"
+                type="number"
+                min="0"
+                inputmode="numeric"
+                placeholder="Sayfa"
+                class="rounded-lg px-2.5 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
+                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+              />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              <input
+                v-model="trWord.kelime"
+                type="text"
+                placeholder="Türkçe kelime"
+                class="rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+              />
+              <input
+                v-model="ingWord.kelime"
+                type="text"
+                placeholder="English word"
+                class="rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+              />
+              <input
+                v-model="idiom.ifade"
+                type="text"
+                placeholder="Atasözü / Deyim"
+                class="rounded-lg px-2.5 py-1.5 text-[11px] border outline-none"
+                :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
+              />
+            </div>
+            <div v-if="inlineError" class="text-[11px] font-bold text-rose-400">⚠️ {{ inlineError }}</div>
+            <button
+              type="button"
+              @click="submitInlineReading"
+              class="w-full rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer"
+              :class="theme === 'pastel' && !isQuiet ? 'bg-pink-500 text-white' : 'bg-emerald-400 text-slate-950'"
+            >
+              Kaydet & Bu Saati Onayla ✓
+            </button>
+          </div>
+
+          <!-- 3) Kilitliyken / Tamamlandıysa / Normal blokta / ROTA saatinde tek satır buton -->
+          <button
+            v-else
+            type="button"
+            :disabled="!canApproveNow"
+            @click="
+              canApproveNow && (blockDataMode === 'rota'
+                ? emit('toggle-rota-form')
+                : emit('toggle-complete', blockInfo.active))
+            "
+            class="w-full rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            :class="[
+              isCompleted || isParentApproved
+                ? 'bg-emerald-500 text-white shadow-sm'
+                : canApproveNow
+                  ? theme === 'pastel' && !isQuiet
+                    ? 'bg-pink-500 hover:bg-pink-600 text-white shadow-md shadow-pink-200'
+                    : 'bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-md'
+                  : isQuiet
+                    ? 'bg-indigo-900/70 text-indigo-300 border border-indigo-400/25 opacity-80'
+                    : theme === 'pastel'
+                      ? 'bg-pink-50 text-pink-400 border border-pink-200 opacity-90'
+                      : 'bg-slate-800 text-slate-400 border border-slate-700 opacity-90'
+            ]"
+          >
+            <Icons :name="isCompleted || isParentApproved || canApproveNow ? 'check' : 'clock'" :size="15" />
+            <span>{{ approveButtonLabel }}</span>
+          </button>
+        </template>
       </div>
 
-      <!-- Kart İçi Sağ Tarafa Yaslı Dikey Aksiyon Butonları (yüzen değil!) -->
+      <!-- Kart İçi Sağ Tarafa Yaslı Dikey Aksiyon Butonları -->
       <div
         class="shrink-0 w-[68px] sm:w-[76px] pl-2.5 sm:pl-3 border-l flex flex-col justify-between gap-1.5"
         :class="
@@ -217,7 +523,6 @@ const approveButtonLabel = computed(() => {
               : 'border-slate-700/70'
         "
       >
-        <!-- Takıldım / Sessiz Yardım -->
         <button
           type="button"
           @click="emit('help')"
@@ -241,7 +546,6 @@ const approveButtonLabel = computed(() => {
           </span>
         </button>
 
-        <!-- ROTA Gün Sonu Formu -->
         <button
           type="button"
           @click="emit('toggle-rota-form')"
@@ -251,7 +555,7 @@ const approveButtonLabel = computed(() => {
               ? 'bg-pink-50/70 hover:bg-pink-100 border-pink-200/80 text-rose-900'
               : 'bg-slate-800/75 hover:bg-slate-800 border-slate-700/70 text-slate-200'
           ]"
-          title="Gün Sonu / ROTA Formu"
+          title="Gün Sonu / ROTA Özeti"
         >
           <span
             v-if="rotaSubmitted"
@@ -262,7 +566,6 @@ const approveButtonLabel = computed(() => {
           <span class="text-[9px] font-bold leading-none">ROTA</span>
         </button>
 
-        <!-- Alt mini ikili: +20 dk & Ses -->
         <div class="grid grid-cols-2 gap-1">
           <button
             type="button"

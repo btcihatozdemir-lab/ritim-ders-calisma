@@ -19,7 +19,6 @@ import {
 import CircularTimer from '../components/CircularTimer.vue'
 import FocusPomodoro from '../components/FocusPomodoro.vue'
 import QuietOverlayBanner from '../components/QuietOverlayBanner.vue'
-import DailyRotaWorkspace from '../components/DailyRotaWorkspace.vue'
 import BlockReadyModal from '../components/BlockReadyModal.vue'
 import TomorrowScheduleCard from '../components/TomorrowScheduleCard.vue'
 import HomeworkCard from '../components/HomeworkCard.vue'
@@ -509,18 +508,22 @@ function testChime() {
       >
         <CircularTimer
           :block-info="activeInfo"
+          :profile-id="props.profileId"
           :theme="effectiveTheme"
           :is-quiet="quietModeActive"
           :current-time-label="formattedClock"
           :active-access="activeBlockAccess"
           :is-completed="Boolean(activeInfo.active && dayLog.completedBlockIds.includes(activeInfo.active.id))"
           :is-parent-approved="Boolean(activeInfo.active && (dayLog.parentApprovedBlockIds || []).includes(activeInfo.active.id))"
+          :draft="dailyDraft"
           :help-requested="Boolean(state.liveStatus?.[props.profileId]?.helpRequested || helpSentNotice)"
           :rota-submitted="Boolean(isEndOfDaySubmitted || endOfDaySyncStatus[profileId]?.submitted)"
           :rota-synced="Boolean(currentEndOfDayEntry?.rota_aktarildi || endOfDaySyncStatus[profileId]?.rotaAktarildi)"
           :buffer-enabled="state.bufferEnabled"
           :sound-enabled="state.soundEnabled"
           @toggle-complete="handleToggleComplete"
+          @save-slot-questions="({ slotKey, block, rows }) => saveDailySlotQuestions(props.profileId, slotKey, rows, block)"
+          @save-reading-words="({ block, data }) => saveDailyReadingAndWords(props.profileId, data, block)"
           @help="handleHelpClick"
           @toggle-rota-form="showEndOfDay = !showEndOfDay"
           @toggle-buffer="toggleBuffer"
@@ -652,22 +655,6 @@ function testChime() {
             :profile-id="props.profileId"
             :theme="profile.theme"
             :is-quiet="quietModeActive"
-          />
-
-          <DailyRotaWorkspace
-            :profile-id="props.profileId"
-            :active-block="activeInfo.active"
-            :draft="dailyDraft"
-            :day-min-questions="daySchedule.minQuestions"
-            :weekly-solved="weeklySolved"
-            :weekly-target="profile.weeklyMin || 0"
-            :rota-submitted="isEndOfDaySubmitted"
-            :rota-synced="Boolean(currentEndOfDayEntry?.rota_aktarildi || endOfDaySyncStatus[profileId]?.rotaAktarildi)"
-            :theme="effectiveTheme"
-            :is-quiet="quietModeActive"
-            @save-slot-questions="({ slotKey, block, rows }) => saveDailySlotQuestions(props.profileId, slotKey, rows, block)"
-            @save-reading-words="({ block, data }) => saveDailyReadingAndWords(props.profileId, data, block)"
-            @open-rota-summary="showEndOfDay = true"
           />
 
           <HomeworkCard
