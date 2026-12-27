@@ -41,6 +41,7 @@ const {
   applyExcuseShield,
   acknowledgeHelpRequest,
   approvePastBlockAsParent,
+  markLateBedtime,
   updateFamilyGoalReward,
   setDonemModu,
   updateMorningAlarmDay,
@@ -828,13 +829,23 @@ function quickSim(time, simDay = dayIndex.value) {
                   <span class="mx-1.5 text-slate-500 tabular-nums">{{ item.block.start }}–{{ item.block.end }}</span>
                   <span>{{ item.block.title }}</span>
                 </div>
-                <button
-                  type="button"
-                  @click="approvePastBlockAsParent(pKey, item.block)"
-                  class="rounded-xl px-3 py-1.5 text-xs font-bold bg-amber-400 hover:bg-amber-500 text-slate-900 cursor-pointer"
-                >
-                  Onayla & Kilidi Aç ✓
-                </button>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    v-if="item.block.category === 'sleep'"
+                    type="button"
+                    @click="markLateBedtime(pKey, item.block)"
+                    class="rounded-xl px-3 py-1.5 text-xs font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-900 border border-indigo-200 cursor-pointer"
+                  >
+                    🌙 Yatılmadı (Yarım {{ pKey === 'grade3' ? '+0.5 ⭐' : '+5 XP' }})
+                  </button>
+                  <button
+                    type="button"
+                    @click="approvePastBlockAsParent(pKey, item.block)"
+                    class="rounded-xl px-3 py-1.5 text-xs font-bold bg-amber-400 hover:bg-amber-500 text-slate-900 cursor-pointer"
+                  >
+                    {{ item.block.category === 'sleep' ? 'Zamanında Yattı ✓' : 'Onayla & Kilidi Aç ✓' }}
+                  </button>
+                </div>
               </div>
             </template>
           </div>

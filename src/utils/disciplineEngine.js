@@ -182,10 +182,15 @@ export function computeFamilyGoalProgress({
 } = {}) {
   const g7Ratio = Math.min(1, Math.max(0, Number(xp7) / Math.max(1, xpTarget)))
   const g3Ratio = Math.min(1, Math.max(0, Number(stars3) / Math.max(1, starsTarget)))
-  const combinedPct = Math.round(((g7Ratio + g3Ratio) / 2) * 100)
+  // Her kardeşin haftalık hedefe katkısı en fazla %50'dir (%50 + %50 = %100)
+  const g7ContributionPct = Math.round(g7Ratio * 50)
+  const g3ContributionPct = Math.round(g3Ratio * 50)
+  const combinedPct = Math.min(100, g7ContributionPct + g3ContributionPct)
   return {
     g7Pct: Math.round(g7Ratio * 100),
     g3Pct: Math.round(g3Ratio * 100),
+    g7ContributionPct,
+    g3ContributionPct,
     combinedPct,
     thresholdPct,
     unlocked: combinedPct >= thresholdPct,

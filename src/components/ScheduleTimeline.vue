@@ -87,29 +87,39 @@ function confirmMicroCheck() {
 }
 
 function categoryBadge(block) {
-  if (block.isQuiet) return 'Sessiz'
+  if (block.isQuiet) return '🤫 Sessiz'
   switch (block.category) {
     case 'questions':
-      return block.targetQuestions ? `${block.targetQuestions} Soru` : 'Soru'
+      return block.targetQuestions ? `📝 ${block.targetQuestions} Soru` : '📝 Soru'
     case 'exam':
-      return 'Deneme'
+      return '📄 Deneme'
     case 'reading':
-      return 'Okuma'
+      return '📖 Okuma'
     case 'meal':
-      return 'Yemek'
+      return '🍽️ Yemek'
     case 'rota':
-      return 'ROTA'
+      return '📊 ROTA'
     case 'sport':
-      return 'Judo'
+      return '🥋 Judo'
     case 'course':
-      return 'Dershane'
+      return '🏫 Dershane'
     case 'reward':
-      return 'Ödül'
+      return '🎮 Ödül'
     case 'sleep':
-      return 'Uyku'
+      return '🌙 Uyku'
     default:
-      return 'Ödev'
+      return '📚 Ödev'
   }
+}
+
+function statusIcon(block, idx) {
+  if (props.completedIds.includes(block.id)) return '✅'
+  if (block.category === 'sleep') return '🌙'
+  if (block.id === props.activeBlockId) return '🔥'
+  const status = getAccess(block, idx).status
+  if (status === 'locked_past') return '⚠️'
+  if (status === 'locked_parent_only') return '🌙'
+  return '⏳'
 }
 </script>
 
@@ -201,25 +211,26 @@ function categoryBadge(block) {
         ]"
       >
         <div class="flex items-start gap-3">
-          <!-- Tamamlanma göstergesi (otomatik işaretlenir; readOnlyManual=true iken manuel tik kapalı) -->
-          <button
-            type="button"
-            :disabled="props.readOnlyManual || (!getAccess(block, idx).canComplete && !completedIds.includes(block.id))"
-            @click="!props.readOnlyManual && handleCompleteClick(block, getAccess(block, idx))"
-            class="w-7 h-7 rounded-full mt-0.5 flex items-center justify-center shrink-0 border-2 transition disabled:cursor-default"
+          <!-- Salt okunur şirin durum rozeti (otomatik güncellenir; öğrenci manuel tıklayamaz) -->
+          <div
+            class="w-9 h-9 rounded-2xl mt-0.5 flex items-center justify-center shrink-0 text-base border transition select-none"
             :class="[
               completedIds.includes(block.id)
-                ? 'bg-emerald-500 border-emerald-500 text-white'
-                : getAccess(block, idx).canComplete && !props.readOnlyManual
+                ? 'bg-emerald-500/20 border-emerald-400/50'
+                : block.id === activeBlockId
                   ? isPastel
-                    ? 'border-pink-400 hover:bg-pink-100 text-transparent cursor-pointer'
-                    : 'border-sky-400 hover:bg-sky-500/20 text-transparent cursor-pointer'
-                  : 'border-slate-500/50 text-transparent opacity-60'
+                    ? 'bg-pink-100 border-pink-400 shadow-sm'
+                    : 'bg-sky-500/25 border-sky-400/60 shadow-sm'
+                  : getAccess(block, idx).status === 'locked_past'
+                    ? 'bg-rose-500/15 border-rose-400/40'
+                    : isPastel
+                      ? 'bg-pink-50 border-pink-200'
+                      : 'bg-slate-800 border-slate-700'
             ]"
             :title="completedIds.includes(block.id) ? 'Tamamlandı' : 'Üstteki alan / ROTA kaydı ile otomatik işaretlenir'"
           >
-            <Icons name="check" :size="14" />
-          </button>
+            <span>{{ statusIcon(block, idx) }}</span>
+          </div>
 
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -265,7 +276,7 @@ function categoryBadge(block) {
                 v-else-if="getAccess(block, idx).status === 'locked_past'"
                 class="rounded-lg px-2 py-0.5 text-[10px] font-bold bg-rose-500/20 text-rose-400"
               >
-                🔒 Geçti • Ebeveyn onayı bekliyor
+                ⚠️ Kaçırıldı ({{ theme === 'pastel' ? '-1 ⭐' : '-5 XP' }}) • Ebeveyn onayı bekliyor
               </span>
 
               <!-- Ebeveyn Onaylı Rozeti -->

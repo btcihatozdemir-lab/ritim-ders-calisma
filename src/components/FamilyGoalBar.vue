@@ -76,23 +76,34 @@ const g3Badges = computed(() =>
       </span>
     </div>
 
-    <!-- Ortak Bar + %80 Eşik Çizgisi -->
-    <div class="relative h-3.5 w-full rounded-full overflow-hidden" :class="isPastel ? 'bg-slate-200/90' : 'bg-slate-800'">
+    <!-- Ortak Bar: İki Kardeşin Katkısı (%50 + %50 = %100) + %80 Eşik Çizgisi -->
+    <div class="relative h-3.5 w-full rounded-full overflow-hidden flex" :class="isPastel ? 'bg-slate-200/90' : 'bg-slate-800'">
       <div
-        class="h-full rounded-full transition-all duration-700"
-        :class="progress.unlocked ? 'bg-emerald-400' : 'bg-gradient-to-r from-sky-400 via-violet-400 to-amber-400'"
-        :style="{ width: `${progress.combinedPct}%` }"
+        class="h-full transition-all duration-700 bg-sky-400"
+        :style="{ width: `${progress.g7ContributionPct}%` }"
+        :title="`7. Sınıf katkısı: +%${progress.g7ContributionPct}`"
       />
       <div
-        class="absolute top-0 bottom-0 w-0.5 bg-white/90"
+        class="h-full transition-all duration-700 bg-pink-400"
+        :style="{ width: `${progress.g3ContributionPct}%` }"
+        :title="`3. Sınıf katkısı: +%${progress.g3ContributionPct}`"
+      />
+      <div
+        class="absolute top-0 bottom-0 w-0.5 bg-white/95"
         :style="{ left: `${progress.thresholdPct}%` }"
         title="Ödül açılış eşiği: %80"
       />
     </div>
 
-    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-75 tabular-nums">
-      <span>7. Sınıf katkısı: %{{ progress.g7Pct }} ({{ xp7 }}/{{ familyGoal.xpTarget }} XP)</span>
-      <span>3. Sınıf katkısı: %{{ progress.g3Pct }} ({{ stars3 }}/{{ familyGoal.starsTarget }} ⭐)</span>
+    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-85 tabular-nums">
+      <span class="flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-sky-400 inline-block" />
+        7. Sınıf: <strong>+%{{ progress.g7ContributionPct }}</strong> <span class="opacity-70">({{ xp7 }}/{{ familyGoal.xpTarget }} XP)</span>
+      </span>
+      <span class="flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-pink-400 inline-block" />
+        3. Sınıf: <strong>+%{{ progress.g3ContributionPct }}</strong> <span class="opacity-70">({{ stars3 }}/{{ familyGoal.starsTarget }} ⭐)</span>
+      </span>
     </div>
 
     <!-- Yaşa Özel Motivasyon -->

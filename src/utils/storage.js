@@ -7,6 +7,7 @@ export function createDefaultProgressForDay() {
     completedBlockIds: [],
     startedBlockIds: [],
     parentApprovedBlockIds: [],
+    penalizedBlockIds: [],
     deskCheckDoneIds: [],
     scratchpadCheckDoneIds: [],
     bufferUsed: false,
@@ -52,6 +53,10 @@ export function createDefaultState() {
     },
     // Faz 3: Gün sonu tam kayıtları (key: `${profileId}:${dateKey}`)
     endOfDayEntries: {},
+    // Gün içi parçalı ROTA taslakları (key: `${profileId}:${dateKey}`)
+    dailyRotaDrafts: {},
+    // Ebeveynin "Yatılmadı / Geç Yattı" işaretlediği günler (key: `${profileId}:${dateKey}`)
+    lateBedtimes: {},
     // Faz 3: Opsiyonel ROTA köprü durumu (varsayılan bağımsız: rotaBagli=false)
     rotaBridge: {
       grade7: { rotaBagli: false, bridgeToken: null, pairedAt: null },
@@ -117,6 +122,8 @@ export function loadState() {
         grade3: parsed.dbProfileIds?.grade3 || null,
       },
       endOfDayEntries: parsed.endOfDayEntries || {},
+      dailyRotaDrafts: parsed.dailyRotaDrafts || {},
+      lateBedtimes: parsed.lateBedtimes || {},
       rotaBridge: {
         grade7: { ...fallback.rotaBridge.grade7, ...(parsed.rotaBridge?.grade7 || {}) },
         grade3: { ...fallback.rotaBridge.grade3, ...(parsed.rotaBridge?.grade3 || {}) },

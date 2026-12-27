@@ -31,7 +31,7 @@ import {
 } from '../services/syncService.js'
 import { pairWithRotaCode, revokeRotaBridge, syncEndOfDayToRota } from '../services/rotaBridgeService.js'
 import { dbRowToUiBlock, jsDayToGunNo, gunNoToJsDay } from '../utils/scheduleMapper.js'
-import { computeTrafficLightDay } from '../utils/disciplineEngine.js'
+import { computeTrafficLightDay, findReferenceBlockIndex } from '../utils/disciplineEngine.js'
 import {
   applyCourseCancelledDay,
   applyLightDayScaling,
@@ -1024,6 +1024,64 @@ export function useAppState() {
   /**
    * Ebeveyn PIN onayı ile geçmiş / kilitli bloğu açıp tamamla (Trafik ışığı: Sarı).
    */
+  /**
+   * Ebeveyn "Yatılmadı / Geç Yattı" işaretlediğinde:
+   * - Çocuk yarım puan/yıldız alır (3. sınıf: +0.5 ⭐, 7. sınıf: +5 XP).
+   * - Ertesi gün çocuk ekranında nazik hatırlatma mesajı gösterilir.
+   */
+  function markLateBedtime(profileId, block, dateKey = todayKey.value) {
+    const log = ensureDayLog(profileId, dateKey)
+    if (!state.lateBedtimes) state.lateBedtimes = {}
+    const key = `${profileId}:${dateKey}`
+    if (!state.lateBedtimes[key]) {
+      state.lateBedtimes[key] = true
+      const halfReward = profileId === 'grade3' ? 0.5 : 5
+      addReward(profileId, halfReward)
+    }
+    if (block?.id && !log.parentApprovedBlockIds.includes(block.id)) {
+      log.parentApprovedBlockIds.push(block.id)
+    }
+    if (block?.id && !log.completedBlockIds.includes(block.id)) {
+      log.completedBlockIds.push(block.id)
+    }
+  }
+
+  function wasLateBedtimeYesterday(profileId) {
+    const d = new Date(effectiveNow.value)
+    d.setDate(d.getDate() - 1)
+    const yKey = getDateKey(d)
+    return Boolean(state.lateBedtimes?.[`${profileId}:${yKey}`])
+  }
+
+  /**
+   * Acımasız olmayan hafif eksi puan:
+   * Geçmişte kalmış (refIndex - 2 ve daha eski) ve ne tamamlanmış ne de ebeveyn onaylı
+   * olan her çalışma bloğu için YALNIZCA 1 KEZ hafif eksi puan uygular:
+   * - 7. Sınıf: -5 XP
+   * - 3. Sınıf: -1 ⭐
+   */
+  function applyGentleMissedPenalties(profileId, blocks = [], currentMinutes = nowMinutes.value) {
+    const log = ensureDayLog(profileId)
+    if (!Array.isArray(log.penalizedBlockIds)) log.penalizedBlockIds = []
+    const refIdx = findReferenceBlockIndex(blocks, currentMinutes)
+    if (refIdx < 2) return 0
+
+    let totalPenalty = 0
+    for (let i = 0; i <= refIdx - 2; i++) {
+      const b = blocks[i]
+      if (!b || b.isQuiet || b.category === 'meal' || b.category === 'sleep' || b.category === 'reward') continue
+      if (log.completedBlockIds.includes(b.id)) continue
+      if ((log.parentApprovedBlockIds || []).includes(b.id)) continue
+      if (log.penalizedBlockIds.includes(b.id)) continue
+
+      log.penalizedBlockIds.push(b.id)
+      const penalty = profileId === 'grade3' ? -1 : -5
+      addReward(profileId, penalty)
+      totalPenalty += Math.abs(penalty)
+    }
+    return totalPenalty
+  }
+
   async function approvePastBlockAsParent(profileId, block) {
     const log = ensureDayLog(profileId)
     if (!Array.isArray(log.parentApprovedBlockIds)) log.parentApprovedBlockIds = []
@@ -1264,6 +1322,9 @@ export function useAppState() {
     markAtDesk,
     recordMicroCheck,
     approvePastBlockAsParent,
+    markLateBedtime,
+    wasLateBedtimeYesterday,
+    applyGentleMissedPenalties,
     applyExcuseShield,
     sendQuietHelpRequest,
     acknowledgeHelpRequest,

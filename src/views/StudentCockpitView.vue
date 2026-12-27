@@ -22,6 +22,7 @@ import QuietOverlayBanner from '../components/QuietOverlayBanner.vue'
 import BlockReadyModal from '../components/BlockReadyModal.vue'
 import TomorrowScheduleCard from '../components/TomorrowScheduleCard.vue'
 import HomeworkCard from '../components/HomeworkCard.vue'
+import UpcomingAlarmsCard from '../components/UpcomingAlarmsCard.vue'
 import ScheduleTimeline from '../components/ScheduleTimeline.vue'
 import EndOfDayForm from '../components/EndOfDayForm.vue'
 import FamilyGoalBar from '../components/FamilyGoalBar.vue'
@@ -60,6 +61,8 @@ const {
   saveDailyReadingAndWords,
   toggleHomework,
   saveEndOfDayEntry,
+  wasLateBedtimeYesterday,
+  applyGentleMissedPenalties,
   toggleBlockComplete,
   markAtDesk,
   recordMicroCheck,
@@ -217,6 +220,19 @@ function handleBlockReady(block) {
   }
   handleAtDesk(block)
 }
+
+const lateYesterday = computed(() => wasLateBedtimeYesterday(props.profileId))
+
+// Kaçırılan geçmiş bloklar için hafif, acımasız olmayan tek seferlik eksi puan kontrolü
+watch(
+  [() => adjustedBlocks.value, () => nowMinutes.value],
+  ([blocks, mins]) => {
+    if (Array.isArray(blocks) && blocks.length > 0) {
+      applyGentleMissedPenalties(props.profileId, blocks, mins)
+    }
+  },
+  { immediate: true }
+)
 
 const isEndOfDaySubmitted = computed(() =>
   Boolean(currentEndOfDayEntry.value || endOfDaySyncStatus[props.profileId]?.submitted)
@@ -545,6 +561,18 @@ function testChime() {
         @close-prep="prepDismissed = true"
       />
 
+      <!-- Dün Gece Geç Yatıldı Hatırlatması -->
+      <div
+        v-if="lateYesterday"
+        class="rounded-2xl px-4 py-3 border bg-indigo-500/15 border-indigo-400/35 text-xs font-bold flex items-center gap-2.5"
+        :class="isPastel && !quietModeActive ? 'text-indigo-900 bg-indigo-50 border-indigo-200' : 'text-indigo-200'"
+      >
+        <span class="text-base">🌙</span>
+        <span>
+          Dün gece biraz geç yatıldı — yatma saatinden {{ profile.theme === 'pastel' ? 'yarım yıldız (+0.5 ⭐)' : 'yarım puan (+5 XP)' }} verildi. Bu gece vaktinde yatalım!
+        </span>
+      </div>
+
       <!-- Sessizlik / 19:58 Uyarı Bandı -->
       <QuietOverlayBanner
         :is-quiet="quietModeActive"
@@ -668,6 +696,17 @@ function testChime() {
           <TomorrowScheduleCard
             :profile-id="props.profileId"
             :day-index="dayIndex"
+            :theme="effectiveTheme"
+            :is-quiet="quietModeActive"
+          />
+
+          <UpcomingAlarmsCard
+            :profile-id="props.profileId"
+            :wake-time="wakeTimeStr"
+            :bedtime="bedtimeStr"
+            :blocks="adjustedBlocks"
+            :now-minutes="nowMinutes"
+            :sound-enabled="state.soundEnabled"
             :theme="effectiveTheme"
             :is-quiet="quietModeActive"
           />
