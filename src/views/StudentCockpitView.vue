@@ -182,7 +182,9 @@ const rewardValue = computed(() =>
 // Gün Sonu Formu (3. Sınıf: 20:30, 7. Sınıf: 22:05) — ROTA saati gelince zorunlu modal açılır!
 const showEndOfDay = ref(false)
 const currentEndOfDayEntry = computed(() => getEndOfDayEntry(props.profileId, todayKey.value))
-const isEndOfDaySubmitted = computed(() => Boolean(currentEndOfDayEntry.value))
+const isEndOfDaySubmitted = computed(() =>
+  Boolean(currentEndOfDayEntry.value || endOfDaySyncStatus[props.profileId]?.submitted)
+)
 const endOfDayWindowState = computed(() =>
   getEndOfDayWindowState({
     nowMinutes: nowMinutes.value,
