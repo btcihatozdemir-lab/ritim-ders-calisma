@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ritim-cache-v9'
+const CACHE_NAME = 'ritim-cache-v10'
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -34,6 +34,12 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting()
+  }
+})
+
 self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET') return
@@ -41,13 +47,15 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
 
-  // HTML navigasyonlarında önce ağ, çevrimdışıysa önbellek (index.html)
+  // HTML navigasyonlarında daima önce ağ (HTTP cache'i atla), çevrimdışıysa önbellek
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
-          const clone = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', clone))
+          if (response && response.status === 200) {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', clone))
+          }
           return response
         })
         .catch(() => caches.match('./index.html'))
@@ -55,20 +63,16 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Statik varlıklarda cache-first + arka planda güncelleme
+  // Tüm JS/CSS/statik dosyalarda network-first: internet varsa en güncel sürüm, yoksa önbellek
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone))
-          }
-          return response
-        })
-        .catch(() => cached)
-
-      return cached || fetchPromise
-    })
+    fetch(request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const clone = response.clone()
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone))
+        }
+        return response
+      })
+      .catch(() => caches.match(request))
   )
 })
