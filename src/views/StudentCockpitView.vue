@@ -373,24 +373,174 @@ function testChime() {
       </div>
     </div>
 
+    <!-- Sağ Kenar Dikey Hızlı Aksiyon Şeridi (uyku ekranı hariç her zaman erişilebilir) -->
+    <aside
+      v-if="!sleepScreenActive"
+      aria-label="Hızlı aksiyon butonları"
+      class="fixed right-2 sm:right-3.5 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1.5 p-1.5 rounded-3xl border backdrop-blur-xl shadow-2xl transition-all duration-500"
+      :class="[
+        quietModeActive
+          ? 'bg-indigo-950/80 border-indigo-400/25 shadow-indigo-950/60 text-indigo-100'
+          : isPastel
+            ? 'bg-white/90 border-pink-200/90 shadow-pink-200/60 text-rose-950'
+            : 'bg-slate-900/85 border-slate-700/80 shadow-slate-950/70 text-slate-100'
+      ]"
+    >
+      <!-- 1. Takıldım / Sessiz Yardım -->
+      <button
+        type="button"
+        @click="handleHelpClick"
+        class="relative w-12 sm:w-14 py-2.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 cursor-pointer border"
+        :class="[
+          state.liveStatus?.[props.profileId]?.helpRequested || helpSentNotice
+            ? 'bg-amber-400/25 border-amber-400/70 text-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
+            : quietModeActive
+              ? 'bg-indigo-500/20 border-indigo-400/35 hover:bg-indigo-500/30 text-indigo-100'
+              : isPastel
+                ? 'bg-pink-500 border-pink-500 hover:bg-pink-600 text-white shadow-md shadow-pink-200'
+                : 'bg-sky-500/20 border-sky-400/45 hover:bg-sky-500/30 text-sky-200'
+        ]"
+        :title="state.liveStatus?.[props.profileId]?.helpRequested ? 'Ebeveyne sessiz bildirim gönderildi' : 'Takıldım / Kontrol Bekliyorum (Sessiz)'"
+      >
+        <span
+          v-if="state.liveStatus?.[props.profileId]?.helpRequested"
+          class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400 animate-ping"
+        />
+        <span
+          v-if="state.liveStatus?.[props.profileId]?.helpRequested"
+          class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400"
+        />
+        <span class="text-lg leading-none">🙋</span>
+        <span class="text-[9px] font-extrabold tracking-tight leading-none mt-0.5">
+          {{ state.liveStatus?.[props.profileId]?.helpRequested ? 'Bekliyor' : 'Takıldım' }}
+        </span>
+      </button>
+
+      <div class="w-7 h-px opacity-20" :class="isPastel && !quietModeActive ? 'bg-pink-400' : 'bg-slate-400'" />
+
+      <!-- 2. Gün Sonu / ROTA Formu -->
+      <button
+        type="button"
+        @click="showEndOfDay = !showEndOfDay"
+        class="relative w-12 sm:w-14 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 cursor-pointer border"
+        :class="[
+          showEndOfDay
+            ? isPastel && !quietModeActive
+              ? 'bg-pink-100 border-pink-400 text-pink-900'
+              : 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
+            : isPastel && !quietModeActive
+              ? 'bg-white hover:bg-pink-50 border-pink-100 text-rose-900'
+              : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+        ]"
+        :title="`Gün Sonu Formu (${END_OF_DAY_TIMES[profileId]})`"
+      >
+        <span
+          v-if="isEndOfDaySubmitted || endOfDaySyncStatus[profileId]?.submitted"
+          class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full border border-white/60"
+          :class="
+            (currentEndOfDayEntry?.rota_aktarildi || endOfDaySyncStatus[profileId]?.rotaAktarildi)
+              ? 'bg-emerald-400'
+              : 'bg-rose-500'
+          "
+        />
+        <span class="text-base leading-none">📝</span>
+        <span class="text-[9px] font-bold tracking-tight leading-none mt-0.5">ROTA</span>
+      </button>
+
+      <!-- 3. +20 dk Tampon -->
+      <button
+        type="button"
+        @click="toggleBuffer"
+        class="w-12 sm:w-14 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 cursor-pointer border"
+        :class="[
+          state.bufferEnabled
+            ? isPastel && !quietModeActive
+              ? 'bg-violet-500 border-violet-500 text-white shadow-sm'
+              : 'bg-amber-400 border-amber-400 text-slate-950 shadow-sm'
+            : isPastel && !quietModeActive
+              ? 'bg-white hover:bg-pink-50 border-pink-100 text-rose-900'
+              : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+        ]"
+        title="18:30 sonrası blokları +20 dk kaydırır (20:00–20:30 sabit kalır)"
+      >
+        <span class="text-base leading-none">⏱️</span>
+        <span class="text-[9px] font-bold tracking-tight leading-none mt-0.5">
+          {{ state.bufferEnabled ? '+20 Açık' : '+20 dk' }}
+        </span>
+      </button>
+
+      <!-- 4. Ses Aç / Kapa -->
+      <button
+        type="button"
+        @click="toggleSound"
+        class="w-12 sm:w-14 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 cursor-pointer border"
+        :class="[
+          isPastel && !quietModeActive
+            ? 'bg-white hover:bg-pink-50 border-pink-100 text-rose-900'
+            : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+        ]"
+        :aria-label="state.soundEnabled ? 'Sesi kapat' : 'Sesi aç'"
+        :title="state.soundEnabled ? 'Sesli alarmlar açık' : 'Sesli alarmlar kapalı'"
+      >
+        <Icons :name="state.soundEnabled && !quietModeActive ? 'volume' : 'volume-off'" :size="16" />
+        <span class="text-[9px] font-bold tracking-tight leading-none mt-0.5">
+          {{ state.soundEnabled && !quietModeActive ? 'Ses' : 'Sessiz' }}
+        </span>
+      </button>
+
+      <!-- 5. Sesi Test Et -->
+      <button
+        type="button"
+        @click="testChime"
+        :disabled="quietModeActive"
+        class="w-12 sm:w-14 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed border"
+        :class="[
+          isPastel && !quietModeActive
+            ? 'bg-white hover:bg-pink-50 border-pink-100 text-rose-900'
+            : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+        ]"
+        title="Sesi test et"
+      >
+        <Icons name="bell" :size="15" />
+        <span class="text-[9px] font-bold tracking-tight leading-none mt-0.5">Test</span>
+      </button>
+    </aside>
+
+    <!-- Sessiz Yardım Görüldü Onay Bildirimi (Yüzen Toast) -->
+    <transition
+      enter-active-class="transition duration-300 ease-out"
+      enter-from-class="opacity-0 translate-y-2"
+      enter-to-class="opacity-100 translate-y-0"
+      leave-active-class="transition duration-200 ease-in"
+      leave-from-class="opacity-100 translate-y-0"
+      leave-to-class="opacity-0 translate-y-2"
+    >
+      <div
+        v-if="helpAcknowledgedNotice"
+        class="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 rounded-2xl px-5 py-3 text-xs sm:text-sm font-extrabold bg-emerald-500 text-white shadow-xl shadow-emerald-950/40"
+      >
+        ✓ Ebeveynin gördü, birazdan yanında!
+      </div>
+    </transition>
+
     <div
-      class="relative z-10 max-w-5xl mx-auto px-4 space-y-4 sm:space-y-5"
-      :class="!sleepScreenActive ? 'pt-[176px] sm:pt-[148px]' : 'pt-4 sm:pt-6'"
+      class="relative z-10 max-w-5xl mx-auto pl-3 sm:pl-4 pr-[74px] sm:pr-[88px] lg:pr-24 space-y-4 sm:space-y-5"
+      :class="!sleepScreenActive ? 'pt-[176px] sm:pt-[144px]' : 'pt-4 sm:pt-6'"
     >
       <!-- iOS 15.8 / Mobil Tek Dokunuş Ses Kilidi Açıcı -->
       <div
         v-if="!audio.audioUnlocked.value && !quietModeActive"
         class="rounded-2xl px-4 py-2.5 border flex items-center justify-between gap-3"
-        :class="isPastel ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-sky-950/60 border-sky-400/30 text-sky-100'"
+        :class="isPastel ? 'bg-pink-50 border-pink-200 text-rose-950' : 'bg-sky-950/60 border-sky-400/30 text-sky-100'"
       >
-        <span class="text-xs font-semibold">iPad / Telefon ses uyarılarını etkinleştirmek için tek dokunuş:</span>
+        <span class="text-xs font-semibold">Ses uyarılarını etkinleştirmek için tek dokunuş:</span>
         <button
           type="button"
           @click="audio.unlockAudioContext()"
           class="rounded-xl px-3.5 py-1.5 text-xs font-extrabold cursor-pointer shrink-0"
-          :class="isPastel ? 'bg-amber-400 text-slate-900' : 'bg-sky-400 text-slate-950'"
+          :class="isPastel ? 'bg-pink-500 text-white' : 'bg-sky-400 text-slate-950'"
         >
-          Günü Başlat / Sesi Aç 🔊
+          Sesi Aç 🔊
         </button>
       </div>
 
@@ -407,100 +557,73 @@ function testChime() {
         @snooze="handleSnooze"
         @close-prep="prepDismissed = true"
       />
-      <!-- Üst Başlık Çubuğu -->
-      <header class="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <!-- Modern Sade Üst Bilgi Kartı (Aksiyonlar sağdaki dikey şeritte) -->
+      <header
+        class="rounded-3xl px-4 sm:px-5 py-3.5 border backdrop-blur-md flex flex-wrap items-center justify-between gap-3"
+        :class="[
+          quietModeActive
+            ? 'bg-indigo-950/45 border-indigo-400/20'
+            : isPastel
+              ? 'bg-white/85 border-pink-200/80 shadow-sm shadow-pink-100/70'
+              : 'bg-slate-900/65 border-slate-700/60 shadow-sm'
+        ]"
+      >
+        <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
-            <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">
+            <h1 class="text-lg sm:text-xl font-extrabold tracking-tight">
               {{ profile.name }}
             </h1>
             <span
               v-if="state.simulation.enabled"
-              class="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/30"
+              class="rounded-full px-2.5 py-0.5 text-[10px] font-bold bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/30"
             >
-              Test Saati Aktif
+              Test Saati
             </span>
             <span
               v-if="syncStatus === 'live'"
-              class="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+              class="rounded-full px-2.5 py-0.5 text-[10px] font-bold border"
+              :class="isPastel && !quietModeActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'"
             >
-              ● Canlı Senkron
+              ● Canlı
             </span>
             <span
               v-if="!isOnline || pendingQueueCount > 0"
-              class="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30"
+              class="rounded-full px-2.5 py-0.5 text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30"
             >
-              {{ !isOnline ? 'Çevrimdışı' : 'Senkron Bekliyor' }}<template v-if="pendingQueueCount > 0"> ({{ pendingQueueCount }})</template>
+              {{ !isOnline ? 'Çevrimdışı' : 'Bekliyor' }}<template v-if="pendingQueueCount > 0"> ({{ pendingQueueCount }})</template>
             </span>
             <span
               v-if="daySchedule.kursIptal"
-              class="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-teal-500/20 text-teal-300 border border-teal-400/30"
+              class="rounded-full px-2.5 py-0.5 text-[10px] font-bold bg-teal-500/20 text-teal-300 border border-teal-400/30"
             >
               Evde Gün
             </span>
             <span
               v-if="daySchedule.hafifGun"
-              class="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30"
+              class="rounded-full px-2.5 py-0.5 text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30"
             >
               Hafif Gün (-%25)
             </span>
           </div>
-          <p class="text-xs sm:text-sm opacity-75 mt-0.5">
+          <p class="text-xs opacity-75 mt-0.5">
             {{ DAY_NAMES[dayIndex] }} • {{ daySchedule.note }}
             <span v-if="isNoScreenDay" class="ml-1 font-semibold">(Pzt–Per sıfır eğlence ekranı)</span>
           </p>
         </div>
 
-        <div class="flex items-center gap-2">
-          <!-- Ödül Rozeti (XP / Yıldız) -->
-          <div
-            class="inline-flex items-center gap-1.5 rounded-2xl px-3.5 py-2 text-sm font-extrabold border tabular-nums"
-            :class="[
-              quietModeActive
-                ? 'bg-indigo-950/60 border-indigo-400/30 text-indigo-200'
-                : isPastel
-                  ? 'bg-pink-100 border-pink-300 text-pink-900'
-                  : 'bg-sky-500/15 border-sky-400/30 text-sky-300'
-            ]"
-          >
-            <span>{{ profile.rewardEmoji }}</span>
-            <span>{{ rewardValue }} {{ profile.rewardUnit }}</span>
-          </div>
-
-          <!-- +20 dk Ufaklık Tamponu -->
-          <button
-            type="button"
-            @click="toggleBuffer"
-            class="rounded-2xl px-3 py-2 text-xs font-bold border transition cursor-pointer"
-            :class="[
-              state.bufferEnabled
-                ? isPastel
-                  ? 'bg-violet-500 text-white border-violet-500'
-                  : 'bg-amber-400 text-slate-950 border-amber-400'
-                : isPastel
-                  ? 'bg-white/80 text-slate-700 border-slate-200 hover:bg-white'
-                  : 'bg-slate-900/70 text-slate-200 border-slate-700 hover:bg-slate-800'
-            ]"
-            title="18:30 sonrası blokları +20 dk kaydırır (20:00–20:30 sabit kalır)"
-          >
-            +20 dk Tampon
-          </button>
-
-          <!-- Ses Aç/Kapa -->
-          <button
-            type="button"
-            @click="toggleSound"
-            class="p-2.5 rounded-2xl border transition cursor-pointer"
-            :class="[
-              isPastel && !quietModeActive
-                ? 'bg-white/80 border-slate-200 text-slate-700 hover:bg-white'
-                : 'bg-slate-900/70 border-slate-700 text-slate-200 hover:bg-slate-800'
-            ]"
-            :aria-label="state.soundEnabled ? 'Sesi kapat' : 'Sesi aç'"
-            :title="state.soundEnabled ? 'Sesli alarmlar açık' : 'Sesli alarmlar kapalı'"
-          >
-            <Icons :name="state.soundEnabled && !quietModeActive ? 'volume' : 'volume-off'" :size="18" />
-          </button>
+        <!-- Ödül Rozeti (XP / Yıldız) -->
+        <div
+          class="inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-sm font-extrabold border tabular-nums shrink-0"
+          :class="[
+            quietModeActive
+              ? 'bg-indigo-950/60 border-indigo-400/30 text-indigo-200'
+              : isPastel
+                ? 'bg-pink-100 border-pink-300 text-pink-900'
+                : 'bg-sky-500/15 border-sky-400/30 text-sky-300'
+          ]"
+        >
+          <span>{{ profile.rewardEmoji }}</span>
+          <span>{{ rewardValue }} {{ profile.rewardUnit }}</span>
         </div>
       </header>
 
@@ -579,7 +702,7 @@ function testChime() {
 
       <!-- Ana 2 Sütunlu Grid (Sabit üst sayaç kartının altından kaydırılır) -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-        <!-- Sol Sütun: Odak Kronometresi + Sessiz Yardım -->
+        <!-- Sol Sütun: Odak Kronometresi -->
         <div class="lg:col-span-5 space-y-4">
           <FocusPomodoro
             :profile="profile"
@@ -591,47 +714,6 @@ function testChime() {
             @session-complete="(amount) => { addReward(props.profileId, amount); pomodoroFinishedToday = true }"
             @phase-announce="handlePhaseAnnounce"
           />
-
-          <!-- Sessiz "Takıldım / Kontrol Bekliyorum" Düğmesi -->
-          <div
-            v-if="helpAcknowledgedNotice"
-            class="rounded-2xl py-2.5 px-4 text-xs font-bold bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-center"
-          >
-            ✓ Ebeveynin gördü, birazdan yanında!
-          </div>
-          <button
-            type="button"
-            @click="handleHelpClick"
-            class="w-full rounded-2xl py-2.5 px-4 text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-2"
-            :class="[
-              state.liveStatus?.[props.profileId]?.helpRequested || helpSentNotice
-                ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
-                : isPastel && !quietModeActive
-                  ? 'bg-white/80 border-violet-200 text-violet-800 hover:bg-white'
-                  : 'bg-slate-900/70 border-slate-700 text-slate-200 hover:bg-slate-800'
-            ]"
-          >
-            <span>{{ state.liveStatus?.[props.profileId]?.helpRequested ? '🙋 Ebeveyne sessiz bildirim gönderildi' : '🙋 Takıldım / Kontrol Bekliyorum (Sessiz)' }}</span>
-          </button>
-
-          <!-- Küçük ses test + gün sonu düğmesi -->
-          <div class="flex flex-wrap items-center justify-between gap-2 px-1">
-            <button
-              type="button"
-              @click="showEndOfDay = !showEndOfDay"
-              class="text-[11px] font-bold underline underline-offset-2 opacity-90 hover:opacity-100 cursor-pointer"
-            >
-              {{ showEndOfDay ? 'Gün Sonu Formunu Gizle' : `Gün Sonu Formu (${END_OF_DAY_TIMES[profileId]})` }}
-            </button>
-            <button
-              type="button"
-              @click="testChime"
-              :disabled="quietModeActive"
-              class="text-[11px] font-bold underline underline-offset-2 opacity-80 hover:opacity-100 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-            >
-              Sesi Test Et
-            </button>
-          </div>
         </div>
 
         <!-- Sağ Sütun: Hafta Sonu Ortak Bar + Günlük Hedefler + Program Akışı -->
