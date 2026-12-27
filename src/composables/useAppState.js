@@ -22,6 +22,9 @@ import {
   pairRotaOnServer,
   disconnectRotaOnServer,
   syncPendingRotaOnServer,
+  addHomeworkOnServer,
+  toggleHomeworkOnServer,
+  deleteHomeworkOnServer,
   pushRotaBagliStatus,
   pushLiveStatus,
   pushDailyException,
@@ -40,8 +43,14 @@ import {
   flushOfflineQueue,
 } from '../utils/offlineQueue.js'
 import { getDefaultBedtime } from '../utils/morningSleepEngine.js'
+import { createEmptyDailyRotaDraft, getDraftTotalQuestions } from '../utils/dailyRotaDraft.js'
 
 const state = reactive(loadState())
+if (!state.dailyRotaDrafts) state.dailyRotaDrafts = {}
+const homeworks = reactive({
+  grade7: [],
+  grade3: [],
+})
 const endOfDaySyncStatus = reactive({
   grade7: null,
   grade3: null,
@@ -113,6 +122,7 @@ function startHeartbeat() {
         }
       })
       applyGunSonuRowsToLocal(snapshot.gunSonuKayitlari, idToKey)
+      applyHomeworkRowsToLocal(snapshot.odevler, idToKey)
       syncStatus.value = 'live'
       lastSyncAt.value = new Date().toISOString()
     } catch {
@@ -204,6 +214,17 @@ function applyProgramRowsToLocal(rows, profileIdToKey) {
   })
 }
 
+function applyHomeworkRowsToLocal(rows, idToKey) {
+  const next = { grade7: [], grade3: [] }
+  for (const row of rows || []) {
+    const key = idToKey[row.profil_id]
+    if (!key) continue
+    next[key].push(row)
+  }
+  homeworks.grade7 = next.grade7
+  homeworks.grade3 = next.grade3
+}
+
 function applyGunSonuRowsToLocal(rows, idToKey) {
   endOfDaySyncStatus.grade7 = null
   endOfDaySyncStatus.grade3 = null
@@ -292,6 +313,7 @@ async function initSupabaseSync(force = false) {
         if (!g.tamamlandi && idx !== -1) list.splice(idx, 1)
       })
       applyGunSonuRowsToLocal(snapshot.gunSonuKayitlari, idToKey)
+      applyHomeworkRowsToLocal(snapshot.odevler, idToKey)
 
       lastSyncAt.value = new Date().toISOString()
     }
@@ -686,6 +708,88 @@ export function useAppState() {
     state.customSchedules[profileId] = {
       ...state.customSchedules[profileId],
       ...grouped,
+    }
+  }
+
+  function getDailyRotaDraft(profileId, dateKey = todayKey.value) {
+    const key = `${profileId}:${dateKey}`
+    if (!state.dailyRotaDrafts) state.dailyRotaDrafts = {}
+    if (!state.dailyRotaDrafts[key]) {
+      state.dailyRotaDrafts[key] = createEmptyDailyRotaDraft()
+    }
+    return state.dailyRotaDrafts[key]
+  }
+
+  async function saveDailySlotQuestions(profileId, slotKey, rows, block = null) {
+    const draft = getDailyRotaDraft(profileId, todayKey.value)
+    draft.slotLogs = {
+      ...(draft.slotLogs || {}),
+      [slotKey]: {
+        rows: rows.map((r) => ({ ...r })),
+        savedAt: new Date().toISOString(),
+      },
+    }
+    const log = ensureDayLog(profileId)
+    log.questionsSolved = getDraftTotalQuestions(draft)
+
+    // İlgili zaman dilimi program akışında otomatik tamamlandı ✓ işaretlenir!
+    if (block?.id && !log.completedBlockIds.includes(block.id)) {
+      await toggleBlockComplete(profileId, block)
+    }
+  }
+
+  async function saveDailyReadingAndWords(profileId, data, block = null) {
+    const draft = getDailyRotaDraft(profileId, todayKey.value)
+    draft.kitap_adi = data.kitap_adi ?? draft.kitap_adi
+    draft.kitap_sayfa = Number(data.kitap_sayfa ?? draft.kitap_sayfa ?? 0)
+    draft.kitap_bitti = Boolean(data.kitap_bitti ?? draft.kitap_bitti)
+    if (Array.isArray(data.tr_kelimeler)) draft.tr_kelimeler = data.tr_kelimeler
+    if (Array.isArray(data.ing_kelimeler)) draft.ing_kelimeler = data.ing_kelimeler
+    if (Array.isArray(data.atasozu_deyimler)) draft.atasozu_deyimler = data.atasozu_deyimler
+
+    const log = ensureDayLog(profileId)
+    if (draft.kitap_sayfa > 0) log.readingPages = draft.kitap_sayfa
+
+    if (block?.id && !log.completedBlockIds.includes(block.id)) {
+      await toggleBlockComplete(profileId, block)
+    }
+  }
+
+  async function addHomework(profileId, { ders, icerik, teslimTarihi }) {
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (isSupabaseConfigured && dbProfilId) {
+      const res = await addHomeworkOnServer(dbProfilId, { ders, icerik, teslimTarihi })
+      if (res?.ok && res.odev) {
+        homeworks[profileId] = [...(homeworks[profileId] || []), res.odev]
+          .sort((a, b) => String(a.teslim_tarihi).localeCompare(String(b.teslim_tarihi)))
+      }
+      return res
+    }
+    const localItem = {
+      id: `hw-${Date.now()}`,
+      profil_id: profileId,
+      ders,
+      icerik,
+      teslim_tarihi: teslimTarihi,
+      tamamlandi: false,
+    }
+    homeworks[profileId] = [...(homeworks[profileId] || []), localItem]
+    return { ok: true, odev: localItem }
+  }
+
+  async function toggleHomework(profileId, hw) {
+    const nextDone = !hw.tamamlandi
+    const target = (homeworks[profileId] || []).find((x) => x.id === hw.id)
+    if (target) target.tamamlandi = nextDone
+    if (isSupabaseConfigured && typeof hw.id === 'string' && !hw.id.startsWith('hw-')) {
+      await toggleHomeworkOnServer(hw.id, nextDone)
+    }
+  }
+
+  async function removeHomework(profileId, odevId) {
+    homeworks[profileId] = (homeworks[profileId] || []).filter((x) => x.id !== odevId)
+    if (isSupabaseConfigured && typeof odevId === 'string' && !odevId.startsWith('hw-')) {
+      await deleteHomeworkOnServer(odevId)
     }
   }
 
@@ -1100,6 +1204,7 @@ export function useAppState() {
 
   return {
     state,
+    homeworks,
     endOfDaySyncStatus,
     effectiveNow,
     dayIndex,
@@ -1142,6 +1247,12 @@ export function useAppState() {
     removeScheduleBlock,
     importAiScheduleBlocks,
     getEndOfDayEntry,
+    getDailyRotaDraft,
+    saveDailySlotQuestions,
+    saveDailyReadingAndWords,
+    addHomework,
+    toggleHomework,
+    removeHomework,
     saveEndOfDayEntry,
     connectRotaBridge,
     disconnectRotaBridge,

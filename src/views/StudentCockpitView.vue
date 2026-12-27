@@ -7,6 +7,7 @@ import { DAY_NAMES, COMMON_RULES } from '../data/seedSchedule.js'
 import { applyLittleOneBuffer, resolveActiveBlock } from '../utils/timeEngine.js'
 import { findReferenceBlockIndex, evaluateBlockAccess } from '../utils/disciplineEngine.js'
 import { getEndOfDayWindowState, END_OF_DAY_TIMES } from '../utils/endOfDayLogic.js'
+import { buildEndOfDayEntryFromDraft } from '../utils/dailyRotaDraft.js'
 import { getFiveMinTransitionWarning } from '../utils/flexibilityEngine.js'
 import { jsDayToGunNo } from '../utils/scheduleMapper.js'
 import {
@@ -18,7 +19,10 @@ import {
 import CircularTimer from '../components/CircularTimer.vue'
 import FocusPomodoro from '../components/FocusPomodoro.vue'
 import QuietOverlayBanner from '../components/QuietOverlayBanner.vue'
-import DailyGoalsBar from '../components/DailyGoalsBar.vue'
+import DailyRotaWorkspace from '../components/DailyRotaWorkspace.vue'
+import BlockReadyModal from '../components/BlockReadyModal.vue'
+import TomorrowScheduleCard from '../components/TomorrowScheduleCard.vue'
+import HomeworkCard from '../components/HomeworkCard.vue'
 import ScheduleTimeline from '../components/ScheduleTimeline.vue'
 import EndOfDayForm from '../components/EndOfDayForm.vue'
 import FamilyGoalBar from '../components/FamilyGoalBar.vue'
@@ -33,6 +37,7 @@ const props = defineProps({
 
 const {
   state,
+  homeworks,
   endOfDaySyncStatus,
   effectiveNow,
   dayIndex,
@@ -51,6 +56,10 @@ const {
   getDayLog,
   getDayScheduleMeta,
   getEndOfDayEntry,
+  getDailyRotaDraft,
+  saveDailySlotQuestions,
+  saveDailyReadingAndWords,
+  toggleHomework,
   saveEndOfDayEntry,
   toggleBlockComplete,
   markAtDesk,
@@ -181,7 +190,35 @@ const rewardValue = computed(() =>
 
 // Gün Sonu Formu (3. Sınıf: 20:30, 7. Sınıf: 22:05) — ROTA saati gelince zorunlu modal açılır!
 const showEndOfDay = ref(false)
+// Gün içi parçalı ROTA taslağı & ROTA saati özeti
+const dailyDraft = computed(() => getDailyRotaDraft(props.profileId, todayKey.value))
 const currentEndOfDayEntry = computed(() => getEndOfDayEntry(props.profileId, todayKey.value))
+const endOfDayInitialEntry = computed(() =>
+  currentEndOfDayEntry.value || buildEndOfDayEntryFromDraft(dailyDraft.value, props.profileId, todayKey.value)
+)
+const profileHomeworks = computed(() => homeworks[props.profileId] || [])
+
+// Tam ekran "Ben Hazırım!" karşılama modalı (süre arka planda akar; ders/soru/okuma/deneme bloğu başladığında açılır)
+const READY_MODAL_CATEGORIES = new Set(['questions', 'reading', 'exam', 'homework'])
+const readyModalDismissedIds = ref([])
+const shouldShowBlockReadyModal = computed(() => {
+  const b = activeInfo.value.active
+  if (!b || sleepScreenActive.value || morningAlarmRinging.value || isEndOfDayForced.value || showEndOfDay.value) return false
+  if (!READY_MODAL_CATEGORIES.has(b.category)) return false
+  if (dayLog.value.completedBlockIds.includes(b.id)) return false
+  if ((dayLog.value.startedBlockIds || []).includes(b.id)) return false
+  if (readyModalDismissedIds.value.includes(b.id)) return false
+  return true
+})
+
+function handleBlockReady(block) {
+  if (!block) return
+  if (!readyModalDismissedIds.value.includes(block.id)) {
+    readyModalDismissedIds.value.push(block.id)
+  }
+  handleAtDesk(block)
+}
+
 const isEndOfDaySubmitted = computed(() =>
   Boolean(currentEndOfDayEntry.value || endOfDaySyncStatus[props.profileId]?.submitted)
 )
@@ -563,12 +600,22 @@ function testChime() {
         <button type="button" @click="showEndOfDay = true" class="underline cursor-pointer">Görüntüle / Güncelle</button>
       </div>
 
-      <!-- Gün Sonu Kayıt Formu (ROTA saati gelince zorunlu modal — veri gönderilmeden kapanmaz!) -->
+      <!-- Tam Ekran "Ben Hazırım!" Blok Başlangıç Modalı (süre arka planda akar) -->
+      <BlockReadyModal
+        :open="shouldShowBlockReadyModal"
+        :block="activeInfo.active"
+        :remaining-seconds="activeInfo.remainingSeconds"
+        :theme="effectiveTheme"
+        :reward-label="profile.theme === 'pastel' ? '+1 ⭐' : '+5 XP'"
+        @ready="handleBlockReady"
+      />
+
+      <!-- Gün Sonu Kayıt Formu (ROTA saati gelince toplanmış özet açılır — sadece onaylayıp gönderir!) -->
       <EndOfDayForm
         v-if="isEndOfDayForced || showEndOfDay"
         :profile-id="props.profileId"
         :date-key="todayKey"
-        :initial-entry="currentEndOfDayEntry"
+        :initial-entry="endOfDayInitialEntry"
         :rota-bagli="isRotaConnected"
         :theme="effectiveTheme"
         :is-quiet="quietModeActive"
@@ -607,15 +654,35 @@ function testChime() {
             :is-quiet="quietModeActive"
           />
 
-          <DailyGoalsBar
-            :profile="profile"
-            :day-log="dayLog"
+          <DailyRotaWorkspace
+            :profile-id="props.profileId"
+            :active-block="activeInfo.active"
+            :draft="dailyDraft"
             :day-min-questions="daySchedule.minQuestions"
             :weekly-solved="weeklySolved"
+            :weekly-target="profile.weeklyMin || 0"
+            :rota-submitted="isEndOfDaySubmitted"
+            :rota-synced="Boolean(currentEndOfDayEntry?.rota_aktarildi || endOfDaySyncStatus[profileId]?.rotaAktarildi)"
+            :theme="effectiveTheme"
             :is-quiet="quietModeActive"
-            @add-questions="(delta) => addQuestions(props.profileId, delta)"
-            @increment="(metric, delta) => incrementMetric(props.profileId, metric, delta)"
-            @toggle-rota="() => toggleRota(props.profileId)"
+            @save-slot-questions="({ slotKey, block, rows }) => saveDailySlotQuestions(props.profileId, slotKey, rows, block)"
+            @save-reading-words="({ block, data }) => saveDailyReadingAndWords(props.profileId, data, block)"
+            @open-rota-summary="showEndOfDay = true"
+          />
+
+          <HomeworkCard
+            :items="profileHomeworks"
+            :today-key="todayKey"
+            :theme="effectiveTheme"
+            :is-quiet="quietModeActive"
+            @toggle="(hw) => toggleHomework(props.profileId, hw)"
+          />
+
+          <TomorrowScheduleCard
+            :profile-id="props.profileId"
+            :day-index="dayIndex"
+            :theme="effectiveTheme"
+            :is-quiet="quietModeActive"
           />
 
           <ScheduleTimeline
@@ -629,9 +696,10 @@ function testChime() {
             :scratchpad-check-done-ids="dayLog.scratchpadCheckDoneIds || []"
             :now-minutes="nowMinutes"
             :pomodoro-finished="pomodoroFinishedToday"
-            :theme="profile.theme"
+            :theme="effectiveTheme"
             :is-quiet="quietModeActive"
             :buffer-enabled="state.bufferEnabled"
+            :read-only-manual="true"
             @toggle-complete="handleToggleComplete"
             @at-desk="handleAtDesk"
             @micro-check="(blockId, type) => recordMicroCheck(props.profileId, blockId, type)"

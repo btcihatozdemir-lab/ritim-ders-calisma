@@ -110,6 +110,7 @@ export async function fetchFamilySnapshot(aileId = configuredFamilyId, dateKey =
     gunlukGorevler: data.gunlukGorevler || [],
     gunlukIstisnalar: data.gunlukIstisnalar || [],
     gunSonuKayitlari: data.gunSonuKayitlari || [],
+    odevler: data.odevler || [],
   }
 }
 
@@ -220,6 +221,36 @@ export async function replaceScheduleFromAi(profilId, aiBlocks, targetGunNos = n
   const { data, error } = await client.from('program_bloklari').insert(rows).select()
   if (error) throw error
   return data || []
+}
+
+/**
+ * Ebeveyn panelinden öğretmen ödevi ekleme / öğrenci tarafından tamamlandı işaretleme / silme.
+ */
+export async function addHomeworkOnServer(profilId, { ders, icerik, teslimTarihi }) {
+  if (!isSupabaseConfigured || !profilId) return { ok: false, error: 'Supabase bağlı değil.' }
+  try {
+    return await invokeRitimSync('add-homework', { profilId, ders, icerik, teslimTarihi })
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Ödev eklenemedi.' }
+  }
+}
+
+export async function toggleHomeworkOnServer(odevId, tamamlandi) {
+  if (!isSupabaseConfigured || !odevId) return { ok: false }
+  try {
+    return await invokeRitimSync('toggle-homework', { odevId, tamamlandi: Boolean(tamamlandi) })
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Ödev güncellenemedi.' }
+  }
+}
+
+export async function deleteHomeworkOnServer(odevId) {
+  if (!isSupabaseConfigured || !odevId) return { ok: false }
+  try {
+    return await invokeRitimSync('delete-homework', { odevId })
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Ödev silinemedi.' }
+  }
 }
 
 /**

@@ -1,0 +1,61 @@
+import { describe, it, expect } from 'vitest'
+import {
+  validateSlotQuestionRow,
+  validateSlotQuestionRows,
+  buildEndOfDayEntryFromDraft,
+  getDraftTotalQuestions,
+} from '../src/utils/dailyRotaDraft.js'
+
+describe('Gün İçi Parçalı ROTA Veri Girişi', () => {
+  it('aynı zaman diliminde aynı dersin tekrar girilmesini engeller', () => {
+    const res = validateSlotQuestionRows([
+      { ders: 'Matematik', cozulen: 20, dogru: 17, yanlis: 3 },
+      { ders: 'Matematik', cozulen: 10, dogru: 8, yanlis: 2 },
+    ])
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('birden fazla kez')
+  })
+
+  it('doğru + yanlış > soru sayısını reddeder ve boş sayısını doğru hesaplar', () => {
+    const invalid = validateSlotQuestionRow({ ders: 'Türkçe', cozulen: 10, dogru: 8, yanlis: 4 })
+    expect(invalid.ok).toBe(false)
+
+    const valid = validateSlotQuestionRow({ ders: 'Türkçe', cozulen: 20, dogru: 15, yanlis: 3 })
+    expect(valid.ok).toBe(true)
+    expect(valid.bos).toBe(2)
+  })
+
+  it('farklı zaman dilimlerindeki aynı dersleri toplayarak ROTA özetini üretir', () => {
+    const draft = {
+      slotLogs: {
+        slot1: {
+          rows: [
+            { ders: 'Matematik', cozulen: 20, dogru: 17, yanlis: 3 },
+            { ders: 'Türkçe', cozulen: 15, dogru: 13, yanlis: 2 },
+          ],
+        },
+        slot2: {
+          rows: [
+            { ders: 'Matematik', cozulen: 20, dogru: 18, yanlis: 2 },
+          ],
+        },
+      },
+      kitap_adi: 'Küçük Prens',
+      kitap_sayfa: 35,
+      kitap_bitti: false,
+      tr_kelimeler: [{ kelime: 'Azim', anlam: 'Kararlılık' }],
+      ing_kelimeler: [{ kelime: 'Brave', anlam: 'Cesur' }],
+      atasozu_deyimler: [{ ifade: 'Damlaya damlaya göl olur', anlam: 'Küçük birikimler büyür', tur: 'atasozu' }],
+    }
+
+    expect(getDraftTotalQuestions(draft)).toBe(55)
+    const entry = buildEndOfDayEntryFromDraft(draft, 'grade7', '2026-12-27')
+    const mat = entry.ders_kayitlari.find((d) => d.ders === 'Matematik')
+    expect(mat.cozulen).toBe(40)
+    expect(mat.dogru).toBe(35)
+    expect(mat.yanlis).toBe(5)
+    expect(entry.kitap_adi).toBe('Küçük Prens')
+    expect(entry.kitap_sayfa).toBe(35)
+    expect(entry.tr_kelimeler[0].kelime).toBe('Azim')
+  })
+})

@@ -16,6 +16,7 @@ const router = useRouter()
 const audio = useAudioAlerts()
 const {
   state,
+  homeworks,
   endOfDaySyncStatus,
   dayIndex,
   nowMinutes,
@@ -54,7 +55,43 @@ const {
   connectRotaBridge,
   disconnectRotaBridge,
   retrySyncTodayToRota,
+  addHomework,
+  toggleHomework,
+  removeHomework,
 } = useAppState()
+
+// Gelen Ödevler (Ebeveyn -> Öğrenci Kokpiti)
+const hwProfile = ref('grade7')
+const hwDers = ref('Matematik')
+const hwIcerik = ref('')
+const hwTeslim = ref(new Date().toISOString().slice(0, 10))
+const hwBusy = ref(false)
+const hwMsg = ref('')
+
+async function handleAddHomework() {
+  hwMsg.value = ''
+  if (!hwIcerik.value.trim() || !hwTeslim.value) {
+    hwMsg.value = 'Ödev içeriği ve teslim tarihi zorunludur.'
+    return
+  }
+  hwBusy.value = true
+  try {
+    const res = await addHomework(hwProfile.value, {
+      ders: hwDers.value.trim() || 'Genel',
+      icerik: hwIcerik.value.trim(),
+      teslimTarihi: hwTeslim.value,
+    })
+    if (res?.ok) {
+      hwIcerik.value = ''
+      hwMsg.value = 'Ödev kaydedildi ve çocuğun ekranına gönderildi ✓'
+    } else {
+      hwMsg.value = res?.error || 'Ödev kaydedilemedi.'
+    }
+  } finally {
+    hwBusy.value = false
+    setTimeout(() => { hwMsg.value = '' }, 3500)
+  }
+}
 
 // Opsiyonel ROTA 6 haneli kod eşleştirme (mail eşleştirmesi YOK)
 const rotaCodes = ref({ grade7: '', grade3: '' })
@@ -814,6 +851,90 @@ function quickSim(time, simDay = dayIndex.value) {
           @open-ai="aiModalOpen = true"
         />
       </template>
+
+      <!-- Gelen Ödevler (Ebeveyn Girişi -> Çocuk Ekranında Teslim Tarihiyle Görünür) -->
+      <section class="rounded-3xl p-5 bg-white border border-slate-200 shadow-sm space-y-4">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">Ödev Takibi</span>
+          <h3 class="text-base font-bold text-slate-900">Gelen Ödevler (Öğretmenden Alınanlar)</h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Buraya eklediğin ödevler teslim tarihiyle birlikte çocuğun ekranındaki <strong>Gelen Ödevlerim</strong> kartında anında görünür.
+          </p>
+        </div>
+
+        <form @submit.prevent="handleAddHomework" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Öğrenci</label>
+            <select v-model="hwProfile" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white">
+              <option value="grade7">7. Sınıf</option>
+              <option value="grade3">3. Sınıf</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Ders</label>
+            <input v-model="hwDers" type="text" placeholder="Matematik" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white" />
+          </div>
+          <div class="sm:col-span-4">
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Ödev İçeriği</label>
+            <input v-model="hwIcerik" type="text" placeholder="Sayfa 42–45 arası sorular" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Teslim Tarihi</label>
+            <input v-model="hwTeslim" type="date" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white" />
+          </div>
+          <button
+            type="submit"
+            :disabled="hwBusy"
+            class="sm:col-span-2 rounded-xl px-4 py-2 text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer disabled:opacity-50"
+          >
+            {{ hwBusy ? 'Ekleniyor...' : 'Ödev Ekle' }}
+          </button>
+        </form>
+
+        <p v-if="hwMsg" class="text-xs font-semibold text-indigo-700">{{ hwMsg }}</p>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div
+            v-for="pKey in ['grade7', 'grade3']"
+            :key="`hw-list-${pKey}`"
+            class="rounded-2xl p-3.5 bg-slate-50 border border-slate-200 space-y-2"
+          >
+            <div class="text-xs font-bold text-slate-800">{{ pKey === 'grade7' ? '7. Sınıf (Oğlum)' : '3. Sınıf (Kızım)' }}</div>
+            <div v-if="(homeworks[pKey] || []).length === 0" class="text-[11px] text-slate-500">Kayıtlı ödev yok.</div>
+            <div
+              v-for="hw in homeworks[pKey] || []"
+              :key="hw.id"
+              class="rounded-xl p-2.5 bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+            >
+              <div class="min-w-0">
+                <div class="font-bold text-slate-900" :class="hw.tamamlandi ? 'line-through opacity-60' : ''">
+                  {{ hw.ders }} <span class="font-normal text-slate-500">• Teslim: {{ hw.teslim_tarihi }}</span>
+                </div>
+                <div class="text-[11px] text-slate-600 truncate" :class="hw.tamamlandi ? 'line-through opacity-60' : ''">
+                  {{ hw.icerik }}
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  @click="toggleHomework(pKey, hw)"
+                  class="rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer"
+                  :class="hw.tamamlandi ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'"
+                >
+                  {{ hw.tamamlandi ? 'Yapıldı ✓' : 'Bekliyor' }}
+                </button>
+                <button
+                  type="button"
+                  @click="removeHomework(pKey, hw.id)"
+                  class="rounded-lg px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                >
+                  Sil
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Opsiyonel ROTA Köprüsü (6 Haneli Kod — Mail Eşleştirme YOK) -->
       <section class="rounded-3xl p-5 bg-white border border-slate-200 shadow-sm space-y-4">

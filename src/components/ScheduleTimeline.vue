@@ -23,6 +23,7 @@ const props = defineProps({
   theme: { type: String, default: 'dark' },
   isQuiet: { type: Boolean, default: false },
   bufferEnabled: { type: Boolean, default: false },
+  readOnlyManual: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['toggle-complete', 'at-desk', 'micro-check'])
@@ -126,7 +127,7 @@ function categoryBadge(block) {
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <div>
         <h3 class="text-sm font-bold">Günlük Program Akışı</h3>
-        <p class="text-[11px] opacity-65">±1 sıra hiyerarşisi • Son 5 dk onay kilidi • Yatma onayı ebeveynde.</p>
+        <p class="text-[11px] opacity-65">Bloklar ROTA veri alanından kayıt girildikçe otomatik tamamlandı işaretlenir.</p>
       </div>
       <span
         v-if="bufferEnabled"
@@ -200,22 +201,22 @@ function categoryBadge(block) {
         ]"
       >
         <div class="flex items-start gap-3">
-          <!-- Tamamlanma butonu (kilit ve %60 kuralına bağlı) -->
+          <!-- Tamamlanma göstergesi (otomatik işaretlenir; readOnlyManual=true iken manuel tik kapalı) -->
           <button
             type="button"
-            :disabled="!getAccess(block, idx).canComplete && !completedIds.includes(block.id)"
-            @click="handleCompleteClick(block, getAccess(block, idx))"
-            class="w-7 h-7 rounded-full mt-0.5 flex items-center justify-center shrink-0 border-2 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
+            :disabled="props.readOnlyManual || (!getAccess(block, idx).canComplete && !completedIds.includes(block.id))"
+            @click="!props.readOnlyManual && handleCompleteClick(block, getAccess(block, idx))"
+            class="w-7 h-7 rounded-full mt-0.5 flex items-center justify-center shrink-0 border-2 transition disabled:cursor-default"
             :class="[
               completedIds.includes(block.id)
                 ? 'bg-emerald-500 border-emerald-500 text-white'
-                : getAccess(block, idx).canComplete
+                : getAccess(block, idx).canComplete && !props.readOnlyManual
                   ? isPastel
-                    ? 'border-amber-400 hover:bg-amber-100 text-transparent'
-                    : 'border-sky-400 hover:bg-sky-500/20 text-transparent'
-                  : 'border-slate-500/50 text-transparent'
+                    ? 'border-pink-400 hover:bg-pink-100 text-transparent cursor-pointer'
+                    : 'border-sky-400 hover:bg-sky-500/20 text-transparent cursor-pointer'
+                  : 'border-slate-500/50 text-transparent opacity-60'
             ]"
-            :title="getAccess(block, idx).label"
+            :title="completedIds.includes(block.id) ? 'Tamamlandı' : 'Üstteki alan / ROTA kaydı ile otomatik işaretlenir'"
           >
             <Icons name="check" :size="14" />
           </button>
