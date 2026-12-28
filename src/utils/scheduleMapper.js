@@ -1,4 +1,4 @@
-import { PROFILES, DAY_ORDER, DAY_NAMES } from '../data/seedSchedule.js'
+import { PROFILES, DAY_ORDER, DAY_NAMES, buildBedtimeDetail } from '../data/seedSchedule.js'
 import { parseTimeToMinutes } from './timeEngine.js'
 
 /**
@@ -36,22 +36,39 @@ export function uiBlockToDbRow(block, profilId, gunNo, index = 0) {
  */
 export function dbRowToUiBlock(row) {
   const isQuiet = row.tur === 'quiet' || (row.baslangic === '20:00' && row.bitis === '20:30')
+  const titleLower = String(row.baslik || '').toLocaleLowerCase('tr-TR')
+  const isSleep = !isQuiet && (row.tur === 'sleep' || titleLower.includes('uyku') || titleLower.includes('yatma'))
+  const category = isQuiet ? 'quiet' : isSleep ? 'sleep' : (row.tur || 'questions')
   const targetQ = Number(row.soru_hedefi || 0)
+
+  let detail = 'Program bloğu'
+  if (isQuiet) {
+    detail = 'Tam sessizlik: küçük kardeş uyku saati.'
+  } else if (isSleep) {
+    detail = buildBedtimeDetail(row.bitis || 'uyku saati', 'Ekranlar dışarıda.')
+  } else if (targetQ > 0) {
+    detail = `Hedef: ${targetQ} soru`
+  } else if (category === 'reading') {
+    detail = 'Kitap okuma, yeni kelimeler ve atasözü/deyim.'
+  } else if (category === 'rota') {
+    detail = 'Gün sonu ROTA özeti, çanta ve yarının planı.'
+  } else if (category === 'meal') {
+    detail = 'Ailece akşam yemeği.'
+  } else if (category === 'homework') {
+    detail = 'Günlük okul ödevlerini tamamla.'
+  }
+
   return {
     id: row.id,
     start: row.baslangic,
     end: row.bitis,
     title: row.baslik,
-    category: isQuiet ? 'quiet' : (row.tur || 'questions'),
+    category,
     isQuiet,
     targetQuestions: targetQ,
-    xp: isQuiet ? 25 : Math.max(10, targetQ > 0 ? targetQ : 20),
-    stars: isQuiet ? 2 : Math.max(1, targetQ >= 25 ? 3 : 2),
-    detail: isQuiet
-      ? 'Tam sessizlik: küçük kardeş uyku saati.'
-      : targetQ > 0
-        ? `Hedef: ${targetQ} soru`
-        : 'Program bloğu',
+    xp: isQuiet ? 25 : isSleep ? 10 : Math.max(10, targetQ > 0 ? targetQ : 20),
+    stars: isQuiet ? 2 : isSleep ? 1 : Math.max(1, targetQ >= 25 ? 3 : 2),
+    detail,
     sira: row.sira ?? 0,
     gunNo: row.gun_no,
   }

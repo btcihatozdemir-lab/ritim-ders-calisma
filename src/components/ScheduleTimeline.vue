@@ -6,6 +6,7 @@ import {
   requiresDeskCheck,
   requiresScratchpadCheck,
   isExemptFromMinDuration,
+  isParentOnlyApprovalBlock,
 } from '../utils/disciplineEngine.js'
 import Icons from './Icons.vue'
 
@@ -43,6 +44,7 @@ function getAccess(block, idx) {
     isCompleted: props.completedIds.includes(block.id),
     isParentApproved: props.parentApprovedIds.includes(block.id),
     pomodoroFinished: props.pomodoroFinished && block.id === props.activeBlockId,
+    role: 'student',
   })
 }
 
@@ -114,7 +116,7 @@ function categoryBadge(block) {
 
 function statusIcon(block, idx) {
   if (props.completedIds.includes(block.id)) return '✅'
-  if (block.category === 'sleep') return '🌙'
+  if (isParentOnlyApprovalBlock(block)) return '🌙'
   if (block.id === props.activeBlockId) return '🔥'
   const status = getAccess(block, idx).status
   if (status === 'locked_past') return '⚠️'
@@ -266,9 +268,10 @@ function statusIcon(block, idx) {
               <!-- Yatma saati ebeveyn onayı -->
               <span
                 v-if="getAccess(block, idx).status === 'locked_parent_only'"
-                class="rounded-lg px-2 py-0.5 text-[10px] font-bold bg-violet-500/20 text-violet-600"
+                class="rounded-lg px-2 py-0.5 text-[10px] font-bold"
+                :class="isPastel && !isQuiet ? 'bg-violet-100 text-violet-800' : 'bg-violet-500/20 text-violet-300'"
               >
-                🔒 Yatma onayı ebeveyne aittir
+                🔒 Yatma onayı sadece ebeveyne aittir
               </span>
 
               <!-- Geçmiş Kilitli Uyarısı -->

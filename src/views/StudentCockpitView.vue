@@ -5,7 +5,7 @@ import { useWakeLock } from '../composables/useWakeLock.js'
 import { useAudioAlerts } from '../composables/useAudioAlerts.js'
 import { DAY_NAMES, COMMON_RULES } from '../data/seedSchedule.js'
 import { applyLittleOneBuffer, resolveActiveBlock } from '../utils/timeEngine.js'
-import { findReferenceBlockIndex, evaluateBlockAccess } from '../utils/disciplineEngine.js'
+import { findReferenceBlockIndex, evaluateBlockAccess, isParentOnlyApprovalBlock, PENALTY_RULES } from '../utils/disciplineEngine.js'
 import { getEndOfDayWindowState, END_OF_DAY_TIMES } from '../utils/endOfDayLogic.js'
 import { buildEndOfDayEntryFromDraft } from '../utils/dailyRotaDraft.js'
 import { getFiveMinTransitionWarning } from '../utils/flexibilityEngine.js'
@@ -61,8 +61,9 @@ const {
   saveDailyReadingAndWords,
   toggleHomework,
   saveEndOfDayEntry,
-  wasLateBedtimeYesterday,
+  getYesterdayBedtimeNotice,
   applyGentleMissedPenalties,
+  applyMissedRotaPenalty,
   toggleBlockComplete,
   markAtDesk,
   recordMicroCheck,
@@ -72,6 +73,7 @@ const {
   incrementMetric,
   toggleRota,
   addReward,
+  getWeeklyRewardPoints,
   getWeeklySolvedQuestions,
   getProfile,
 } = useAppState()
@@ -157,6 +159,8 @@ const adjustedBlocks = computed(() =>
 const activeInfo = computed(() => resolveActiveBlock(adjustedBlocks.value, nowMinutes.value, nowSeconds.value))
 const dayLog = computed(() => getDayLog(props.profileId))
 const weeklySolved = computed(() => getWeeklySolvedQuestions(props.profileId))
+const weeklyXp7 = computed(() => getWeeklyRewardPoints('grade7'))
+const weeklyStars3 = computed(() => getWeeklyRewardPoints('grade3'))
 const activeBlockIndex = computed(() =>
   activeInfo.value.active
     ? adjustedBlocks.value.findIndex((b) => b.id === activeInfo.value.active.id)
@@ -195,9 +199,17 @@ const showEndOfDay = ref(false)
 // Gün içi parçalı ROTA taslağı & ROTA saati özeti
 const dailyDraft = computed(() => getDailyRotaDraft(props.profileId, todayKey.value))
 const currentEndOfDayEntry = computed(() => getEndOfDayEntry(props.profileId, todayKey.value))
-const endOfDayInitialEntry = computed(() =>
-  currentEndOfDayEntry.value || buildEndOfDayEntryFromDraft(dailyDraft.value, props.profileId, todayKey.value)
-)
+const endOfDayInitialEntry = computed(() => {
+  const base = currentEndOfDayEntry.value || buildEndOfDayEntryFromDraft(dailyDraft.value, props.profileId, todayKey.value)
+  if (!dayLog.value.bedtimeChecklist) return base
+  return {
+    ...base,
+    yatma_onaylari: {
+      ...(base.yatma_onaylari || {}),
+      ...dayLog.value.bedtimeChecklist,
+    },
+  }
+})
 const profileHomeworks = computed(() => homeworks[props.profileId] || [])
 
 // Tam ekran "Ben Hazırım!" karşılama modalı (süre arka planda akar; ders/soru/okuma/deneme bloğu başladığında açılır)
@@ -221,7 +233,8 @@ function handleBlockReady(block) {
   handleAtDesk(block)
 }
 
-const lateYesterday = computed(() => wasLateBedtimeYesterday(props.profileId))
+const yesterdayBedtimeNotice = computed(() => getYesterdayBedtimeNotice(props.profileId))
+const penaltyRule = computed(() => PENALTY_RULES[props.profileId] || PENALTY_RULES.grade7)
 
 // Kaçırılan geçmiş bloklar için hafif, acımasız olmayan tek seferlik eksi puan kontrolü
 watch(
@@ -249,9 +262,27 @@ const isEndOfDayForced = computed(() => endOfDayWindowState.value === 'forced')
 const isEndOfDayExpired = computed(() => endOfDayWindowState.value === 'expired')
 const isRotaConnected = computed(() => Boolean(state.rotaBridge?.[props.profileId]?.rotaBagli))
 
+// Gün Sonu ROTA penceresi veri girilmeden sona ererse tek seferlik ceza uygula
+watch(
+  [isEndOfDayExpired, () => props.profileId],
+  ([expired]) => {
+    if (expired) {
+      applyMissedRotaPenalty(props.profileId)
+    }
+  },
+  { immediate: true }
+)
+
 async function handleSaveEndOfDay({ profileId, entry, summary, onDone }) {
-  const res = await saveEndOfDayEntry(profileId, entry, summary)
-  onDone?.(res)
+  try {
+    const res = await saveEndOfDayEntry(profileId, entry, summary)
+    onDone?.(res)
+  } catch (err) {
+    onDone?.({
+      saved: entry,
+      rotaResult: { ok: false, error: err?.message || 'Gün sonu kaydı kaydedilemedi.' },
+    })
+  }
 }
 
 // 5 Dakika Önce Yumuşak Geçiş Uyarısı (20:00–20:30 sessiz penceresinde yalnızca görsel!)
@@ -353,9 +384,11 @@ watch(
   }
 )
 
-function handleToggleComplete(block) {
-  const res = toggleBlockComplete(props.profileId, block)
-  if (res.completed && !quietModeActive.value) {
+async function handleToggleComplete(block) {
+  // Son görev (yatma görevi) onayı yalnızca ebeveyne aittir!
+  if (isParentOnlyApprovalBlock(block)) return
+  const res = await toggleBlockComplete(props.profileId, block, { role: 'student' })
+  if (res?.completed && !quietModeActive.value) {
     audio.announce(
       props.profileId === 'grade7'
         ? `${block.title} tamamlandı. Artı ${res.rewardDelta} XP kazandın!`
@@ -561,15 +594,26 @@ function testChime() {
         @close-prep="prepDismissed = true"
       />
 
-      <!-- Dün Gece Geç Yatıldı Hatırlatması -->
+      <!-- Dün Gece Yatma / Oda Hatırlatması -->
       <div
-        v-if="lateYesterday"
-        class="rounded-2xl px-4 py-3 border bg-indigo-500/15 border-indigo-400/35 text-xs font-bold flex items-center gap-2.5"
-        :class="isPastel && !quietModeActive ? 'text-indigo-900 bg-indigo-50 border-indigo-200' : 'text-indigo-200'"
+        v-if="yesterdayBedtimeNotice"
+        class="rounded-2xl px-4 py-3 border text-xs font-bold flex items-center gap-2.5"
+        :class="
+          yesterdayBedtimeNotice === 'failed'
+            ? isPastel && !quietModeActive
+              ? 'text-rose-900 bg-rose-50 border-rose-200'
+              : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+            : isPastel && !quietModeActive
+              ? 'text-indigo-900 bg-indigo-50 border-indigo-200'
+              : 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200'
+        "
       >
         <span class="text-base">🌙</span>
-        <span>
-          Dün gece biraz geç yatıldı — yatma saatinden {{ profile.theme === 'pastel' ? 'yarım yıldız (+0.5 ⭐)' : 'yarım puan (+5 XP)' }} verildi. Bu gece vaktinde yatalım!
+        <span v-if="yesterdayBedtimeNotice === 'failed'">
+          Dün gece yatma/oda kuralına uyulmadı (-{{ penaltyRule.failedBedtime }} {{ penaltyRule.unit }}). Bu gece odanı toplayıp vaktinde yatalım!
+        </span>
+        <span v-else>
+          Dün gece biraz geç yatıldı (0 puan). Bu gece odanı toplayıp vaktinde yatalım!
         </span>
       </div>
 
@@ -604,7 +648,7 @@ function testChime() {
         class="rounded-2xl px-4 py-3.5 border bg-rose-500/20 border-rose-400/45 text-rose-200 flex flex-wrap items-center justify-between gap-3"
       >
         <div>
-          <p class="text-sm font-bold">⏰ Süre dolmuş — veri girilmedi</p>
+          <p class="text-sm font-bold">⏰ Süre dolmuş — veri girilmedi (-{{ penaltyRule.missedRota }} {{ penaltyRule.unit }})</p>
           <p class="text-xs opacity-90">
             Gün sonu ROTA penceresi ({{ END_OF_DAY_TIMES[profileId] }}–{{ bedtimeStr }}) sona erdi ve bugünün verisi kaydedilmedi.
           </p>
@@ -678,6 +722,8 @@ function testChime() {
             :family-goal="state.familyGoal"
             :xp7="state.rewards.grade7.xp"
             :stars3="state.rewards.grade3.stars"
+            :weekly-xp7="weeklyXp7"
+            :weekly-stars3="weeklyStars3"
             :streak="state.rewards[props.profileId]?.streak || 1"
             :badge-stats="badgeStats"
             :profile-id="props.profileId"

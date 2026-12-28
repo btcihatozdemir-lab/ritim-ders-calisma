@@ -5,7 +5,8 @@ import { useAppState } from '../composables/useAppState.js'
 import { useAudioAlerts } from '../composables/useAudioAlerts.js'
 import { verifyParentPin } from '../services/syncService.js'
 import { DAY_ORDER, DAY_SHORT_NAMES, DAY_NAMES, getWeeklyMinQuestions, PROFILES } from '../data/seedSchedule.js'
-import { findReferenceBlockIndex, evaluateBlockAccess } from '../utils/disciplineEngine.js'
+import { applyLittleOneBuffer } from '../utils/timeEngine.js'
+import { findReferenceBlockIndex, evaluateBlockAccess, isParentOnlyApprovalBlock, PENALTY_RULES } from '../utils/disciplineEngine.js'
 import ProgramEditor from '../components/ProgramEditor.vue'
 import AiScheduleModal from '../components/AiScheduleModal.vue'
 import FamilyGoalBar from '../components/FamilyGoalBar.vue'
@@ -21,6 +22,7 @@ const {
   dayIndex,
   nowMinutes,
   formattedClock,
+  todayKey,
   quietModeActive,
   syncStatus,
   parentVerified,
@@ -32,6 +34,7 @@ const {
   getDayLog,
   getDayBlocks,
   getDayScheduleMeta,
+  getWeeklyRewardPoints,
   getWeeklySolvedQuestions,
   getTrafficLightHistory,
   getDailyException,
@@ -41,7 +44,11 @@ const {
   applyExcuseShield,
   acknowledgeHelpRequest,
   approvePastBlockAsParent,
+  revokeParentBlockApproval,
   markLateBedtime,
+  markFailedBedtime,
+  getBedtimeChecklist,
+  toggleBedtimeChecklistItem,
   updateFamilyGoalReward,
   setDonemModu,
   updateMorningAlarmDay,
@@ -65,13 +72,16 @@ const {
 const hwProfile = ref('grade7')
 const hwDers = ref('Matematik')
 const hwIcerik = ref('')
-const hwTeslim = ref(new Date().toISOString().slice(0, 10))
+const hwTeslim = ref(todayKey.value)
 const hwBusy = ref(false)
 const hwMsg = ref('')
+const hwMsgType = ref('') // 'success' | 'error' | ''
 
 async function handleAddHomework() {
   hwMsg.value = ''
+  hwMsgType.value = ''
   if (!hwIcerik.value.trim() || !hwTeslim.value) {
+    hwMsgType.value = 'error'
     hwMsg.value = 'Ödev içeriği ve teslim tarihi zorunludur.'
     return
   }
@@ -84,13 +94,39 @@ async function handleAddHomework() {
     })
     if (res?.ok) {
       hwIcerik.value = ''
+      hwMsgType.value = 'success'
       hwMsg.value = 'Ödev kaydedildi ve çocuğun ekranına gönderildi ✓'
+      setTimeout(() => {
+        if (hwMsgType.value === 'success') {
+          hwMsg.value = ''
+          hwMsgType.value = ''
+        }
+      }, 4000)
     } else {
-      hwMsg.value = res?.error || 'Ödev kaydedilemedi.'
+      hwMsgType.value = 'error'
+      const rawErr = res?.error || 'Ödev kaydedilemedi.'
+      hwMsg.value = rawErr.toLowerCase().includes('permission denied')
+        ? `Veritabanı yetki hatası (${rawErr}). Supabase SQL Editor’de public.odevler tablosuna GRANT yetkisi verilmesi gerekiyor.`
+        : rawErr
     }
   } finally {
     hwBusy.value = false
-    setTimeout(() => { hwMsg.value = '' }, 3500)
+  }
+}
+
+async function handleToggleHomework(pKey, hw) {
+  const res = await toggleHomework(pKey, hw)
+  if (res && res.ok === false) {
+    hwMsgType.value = 'error'
+    hwMsg.value = res.error || 'Ödev durumu güncellenemedi.'
+  }
+}
+
+async function handleRemoveHomework(pKey, odevId) {
+  const res = await removeHomework(pKey, odevId)
+  if (res && res.ok === false) {
+    hwMsgType.value = 'error'
+    hwMsg.value = res.error || 'Ödev silinemedi.'
   }
 }
 
@@ -176,14 +212,38 @@ const shieldMsg = ref('')
 
 function handleExcuseShield(profileId) {
   const res = applyExcuseShield(profileId)
+  const unit = PENALTY_RULES[profileId]?.unit || 'XP'
   shieldMsg.value = res.ok
-    ? `${profileId === 'grade7' ? '7. Sınıf' : '3. Sınıf'} için Mazeret Kalkanı uygulandı (seri korundu).`
+    ? `${profileId === 'grade7' ? '7. Sınıf' : '3. Sınıf'} için Mazeret Kalkanı uygulandı (seri korundu${res.refunded > 0 ? `, +${res.refunded} ${unit} iade edildi` : ''}).`
     : res.error
-  setTimeout(() => { shieldMsg.value = '' }, 3500)
+  setTimeout(() => { shieldMsg.value = '' }, 4000)
+}
+
+function getTodayAdjustedBlocks(profileId) {
+  const meta = getDayScheduleMeta(profileId, dayIndex.value)
+  return applyLittleOneBuffer(meta.blocks, state.bufferEnabled ? state.bufferMinutes : 0)
+}
+
+function getBedtimeBlockInfo(profileId) {
+  const blocks = getTodayAdjustedBlocks(profileId)
+  const block = blocks.find((b) => isParentOnlyApprovalBlock(b)) || null
+  const log = getDayLog(profileId)
+  const isApproved = Boolean(block && log.completedBlockIds.includes(block.id))
+  const lateVal = state.lateBedtimes?.[`${profileId}:${todayKey.value}`]
+  const outcome = log.bedtimeOutcome || (lateVal === 'failed' ? 'failed' : lateVal ? 'late' : isApproved ? 'on_time' : null)
+  const checklist = getBedtimeChecklist(profileId)
+  return {
+    block,
+    isApproved,
+    outcome,
+    isLate: outcome === 'late',
+    isFailed: outcome === 'failed',
+    checklist,
+  }
 }
 
 function getLockedPastBlocks(profileId) {
-  const blocks = getDayBlocks(profileId, dayIndex.value)
+  const blocks = getTodayAdjustedBlocks(profileId)
   const log = getDayLog(profileId)
   const refIdx = findReferenceBlockIndex(blocks, nowMinutes.value)
   return blocks
@@ -199,7 +259,7 @@ function getLockedPastBlocks(profileId) {
         role: 'student',
       }),
     }))
-    .filter((item) => item.access.status === 'locked_past' || item.access.status === 'locked_parent_only')
+    .filter((item) => item.access.status === 'locked_past' && !isParentOnlyApprovalBlock(item.block))
 }
 
 const rewardDraft = ref(state.familyGoal?.rewardTitle || 'Film Gecesi + Patlamış Mısır')
@@ -210,6 +270,8 @@ function saveRewardTitle() {
 
 const g7WeeklyMin = getWeeklyMinQuestions('grade7')
 const g3WeeklyMin = getWeeklyMinQuestions('grade3')
+const g7WeeklyReward = computed(() => getWeeklyRewardPoints('grade7'))
+const g3WeeklyReward = computed(() => getWeeklyRewardPoints('grade3'))
 const g7WeeklySolved = computed(() => getWeeklySolvedQuestions('grade7'))
 const g3WeeklySolved = computed(() => getWeeklySolvedQuestions('grade3'))
 const g7TodayLog = computed(() => getDayLog('grade7'))
@@ -351,6 +413,8 @@ function quickSim(time, simDay = dayIndex.value) {
         :family-goal="state.familyGoal"
         :xp7="state.rewards.grade7.xp"
         :stars3="state.rewards.grade3.stars"
+        :weekly-xp7="g7WeeklyReward"
+        :weekly-stars3="g3WeeklyReward"
         profile-id="parent"
         theme="pastel"
       />
@@ -494,6 +558,127 @@ function quickSim(time, simDay = dayIndex.value) {
         </div>
       </div>
 
+      <!-- Yatma Görevi Onayı (Son Görev — Sadece Ebeveyn Onaylar) -->
+      <section class="rounded-3xl p-5 bg-white border border-indigo-200 shadow-sm space-y-4">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">Son Görev • Sadece Ebeveyn Onayı</span>
+          <h3 class="text-base font-bold text-slate-900">🌙 Yatma Görevi & Oda Kontrolü</h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Yatma görevi çocuk ekranında kilitlidir; yalnızca buradan onaylanabilir. Onaylamadan önce <strong>oda temizliği ve odanın toplu olup olmadığını</strong> kontrol edin.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div
+            v-for="pKey in ['grade7', 'grade3']"
+            :key="`bedtime-${pKey}`"
+            class="rounded-2xl p-4 border space-y-3"
+            :class="
+              getBedtimeBlockInfo(pKey).isFailed
+                ? 'bg-rose-50/70 border-rose-200'
+                : getBedtimeBlockInfo(pKey).isApproved
+                  ? 'bg-emerald-50/70 border-emerald-200'
+                  : 'bg-slate-50 border-slate-200'
+            "
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="text-sm font-bold text-slate-900">
+                  {{ pKey === 'grade7' ? '7. Sınıf (Oğlum)' : '3. Sınıf (Kızım)' }}
+                </div>
+                <div v-if="getBedtimeBlockInfo(pKey).block" class="text-xs font-semibold text-slate-600 mt-0.5">
+                  <span class="tabular-nums">{{ getBedtimeBlockInfo(pKey).block.start }}–{{ getBedtimeBlockInfo(pKey).block.end }}</span>
+                  • {{ getBedtimeBlockInfo(pKey).block.title }}
+                </div>
+              </div>
+              <span
+                class="rounded-full px-2.5 py-0.5 text-[11px] font-bold shrink-0"
+                :class="
+                  getBedtimeBlockInfo(pKey).isApproved
+                    ? getBedtimeBlockInfo(pKey).isFailed
+                      ? 'bg-rose-200 text-rose-900'
+                      : getBedtimeBlockInfo(pKey).isLate
+                        ? 'bg-indigo-100 text-indigo-800'
+                        : 'bg-emerald-200 text-emerald-900'
+                    : 'bg-amber-100 text-amber-900'
+                "
+              >
+                {{
+                  getBedtimeBlockInfo(pKey).isApproved
+                    ? getBedtimeBlockInfo(pKey).isFailed
+                      ? `❌ Uymadı (-${PENALTY_RULES[pKey].failedBedtime} ${PENALTY_RULES[pKey].unit})`
+                      : getBedtimeBlockInfo(pKey).isLate
+                        ? '🌙 Geç Yattı (0 Puan)'
+                        : '✅ Onaylandı'
+                    : '⏳ Onay Bekliyor'
+                }}
+              </span>
+            </div>
+
+            <p v-if="getBedtimeBlockInfo(pKey).block?.detail" class="text-[11px] text-slate-600 leading-relaxed">
+              {{ getBedtimeBlockInfo(pKey).block.detail }}
+            </p>
+
+            <!-- Ebeveyn Kontrol Maddeleri -->
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="chk in [
+                  { key: 'el_yuz', label: '💧 El-yüz' },
+                  { key: 'dis', label: '🪥 Diş fırçalama' },
+                  { key: 'canta_oda', label: '🧹 Oda temizliği & odası toplu mu' },
+                ]"
+                :key="chk.key"
+                type="button"
+                @click="toggleBedtimeChecklistItem(pKey, chk.key)"
+                class="rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer"
+                :class="
+                  getBedtimeBlockInfo(pKey).checklist[chk.key]
+                    ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                "
+              >
+                {{ getBedtimeBlockInfo(pKey).checklist[chk.key] ? '✓' : '○' }} {{ chk.label }}
+              </button>
+            </div>
+
+            <!-- Ebeveyn Onay Butonları (3 Sade Seçenek) -->
+            <div v-if="getBedtimeBlockInfo(pKey).block" class="flex flex-wrap items-center gap-2 pt-1">
+              <template v-if="!getBedtimeBlockInfo(pKey).isApproved">
+                <button
+                  type="button"
+                  @click="approvePastBlockAsParent(pKey, getBedtimeBlockInfo(pKey).block)"
+                  class="flex-1 min-w-[160px] rounded-xl px-3 py-2 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                >
+                  Zamanında & Oda Toplu ✓
+                </button>
+                <button
+                  type="button"
+                  @click="markLateBedtime(pKey, getBedtimeBlockInfo(pKey).block)"
+                  class="rounded-xl px-3 py-2 text-xs font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-900 border border-indigo-200 cursor-pointer"
+                >
+                  🌙 Geç Yattı (0)
+                </button>
+                <button
+                  type="button"
+                  @click="markFailedBedtime(pKey, getBedtimeBlockInfo(pKey).block)"
+                  class="rounded-xl px-3 py-2 text-xs font-bold bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-200 cursor-pointer"
+                >
+                  ❌ Uymadı (-{{ PENALTY_RULES[pKey].failedBedtime }} {{ PENALTY_RULES[pKey].unit }})
+                </button>
+              </template>
+              <button
+                v-else
+                type="button"
+                @click="revokeParentBlockApproval(pKey, getBedtimeBlockInfo(pKey).block)"
+                class="rounded-xl px-3 py-1.5 text-[11px] font-bold bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Onayı Geri Al
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Tek Bakışta Trafik Işığı Özeti (Son 7 Gün) + Mazeret Kalkanı -->
       <section class="rounded-3xl p-5 bg-white border border-slate-200 shadow-sm space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -567,7 +752,7 @@ function quickSim(time, simDay = dayIndex.value) {
           <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">Haftalık Sade Özet</span>
           <h3 class="text-base font-bold text-slate-900">Pazar Akşamı 3 Satırlık Özet</h3>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div
             v-for="item in [{ key: 'grade7', label: '7. Sınıf (Oğlum)', sum: g7Sunday }, { key: 'grade3', label: '3. Sınıf (Kızım)', sum: g3Sunday }]"
             :key="`sun-${item.key}`"
@@ -831,19 +1016,11 @@ function quickSim(time, simDay = dayIndex.value) {
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <button
-                    v-if="item.block.category === 'sleep'"
-                    type="button"
-                    @click="markLateBedtime(pKey, item.block)"
-                    class="rounded-xl px-3 py-1.5 text-xs font-bold bg-indigo-100 hover:bg-indigo-200 text-indigo-900 border border-indigo-200 cursor-pointer"
-                  >
-                    🌙 Yatılmadı (Yarım {{ pKey === 'grade3' ? '+0.5 ⭐' : '+5 XP' }})
-                  </button>
-                  <button
                     type="button"
                     @click="approvePastBlockAsParent(pKey, item.block)"
                     class="rounded-xl px-3 py-1.5 text-xs font-bold bg-amber-400 hover:bg-amber-500 text-slate-900 cursor-pointer"
                   >
-                    {{ item.block.category === 'sleep' ? 'Zamanında Yattı ✓' : 'Onayla & Kilidi Aç ✓' }}
+                    Onayla & Kilidi Aç ✓
                   </button>
                 </div>
               </div>
@@ -902,7 +1079,17 @@ function quickSim(time, simDay = dayIndex.value) {
           </button>
         </form>
 
-        <p v-if="hwMsg" class="text-xs font-semibold text-indigo-700">{{ hwMsg }}</p>
+        <div
+          v-if="hwMsg"
+          class="rounded-xl px-3.5 py-2.5 text-xs font-bold border"
+          :class="
+            hwMsgType === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          "
+        >
+          {{ hwMsg }}
+        </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div
@@ -928,7 +1115,7 @@ function quickSim(time, simDay = dayIndex.value) {
               <div class="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  @click="toggleHomework(pKey, hw)"
+                  @click="handleToggleHomework(pKey, hw)"
                   class="rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer"
                   :class="hw.tamamlandi ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'"
                 >
@@ -936,7 +1123,7 @@ function quickSim(time, simDay = dayIndex.value) {
                 </button>
                 <button
                   type="button"
-                  @click="removeHomework(pKey, hw.id)"
+                  @click="handleRemoveHomework(pKey, hw.id)"
                   class="rounded-lg px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
                 >
                   Sil

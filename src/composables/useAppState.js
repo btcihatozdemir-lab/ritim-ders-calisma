@@ -1,7 +1,7 @@
 import { reactive, computed, ref, watch } from 'vue'
 import { loadState, saveState, clearState, createDefaultState, createDefaultProgressForDay } from '../utils/storage.js'
-import { getDateKey, getEffectiveNow, isQuietWindow, isQuietWarningWindow } from '../utils/timeEngine.js'
-import { PROFILES } from '../data/seedSchedule.js'
+import { getDateKey, getWeekStartKey, getEffectiveNow, isQuietWindow, isQuietWarningWindow } from '../utils/timeEngine.js'
+import { PROFILES, buildBedtimeDetail } from '../data/seedSchedule.js'
 import {
   isSupabaseConfigured,
   configuredFamilyId,
@@ -12,6 +12,7 @@ import {
   fetchFamilySnapshot,
   pushBufferState,
   pushTaskCompletion,
+  pushRewardTotal,
   seedDefaultScheduleToDb,
   insertProgramBlock,
   updateProgramBlock,
@@ -31,7 +32,7 @@ import {
 } from '../services/syncService.js'
 import { pairWithRotaCode, revokeRotaBridge, syncEndOfDayToRota } from '../services/rotaBridgeService.js'
 import { dbRowToUiBlock, jsDayToGunNo, gunNoToJsDay } from '../utils/scheduleMapper.js'
-import { computeTrafficLightDay, findReferenceBlockIndex } from '../utils/disciplineEngine.js'
+import { computeTrafficLightDay, findReferenceBlockIndex, isParentOnlyApprovalBlock, PENALTY_RULES } from '../utils/disciplineEngine.js'
 import {
   applyCourseCancelledDay,
   applyLightDayScaling,
@@ -47,11 +48,19 @@ import { createEmptyDailyRotaDraft, getDraftTotalQuestions } from '../utils/dail
 
 const state = reactive(loadState())
 if (!state.dailyRotaDrafts) state.dailyRotaDrafts = {}
+if (!state.homeworks) state.homeworks = { grade7: [], grade3: [] }
+if (!state.weeklyRewardLogs) state.weeklyRewardLogs = {}
+if (!state.weeklyRewardAdjustments) state.weeklyRewardAdjustments = {}
 const homeworks = reactive({
-  grade7: [],
-  grade3: [],
+  grade7: Array.isArray(state.homeworks.grade7) ? [...state.homeworks.grade7] : [],
+  grade3: Array.isArray(state.homeworks.grade3) ? [...state.homeworks.grade3] : [],
 })
 const endOfDaySyncStatus = reactive({
+  grade7: null,
+  grade3: null,
+})
+const serverWeeklyPoints = reactive({
+  weekStart: null,
   grade7: null,
   grade3: null,
 })
@@ -123,6 +132,7 @@ function startHeartbeat() {
       })
       applyGunSonuRowsToLocal(snapshot.gunSonuKayitlari, idToKey)
       applyHomeworkRowsToLocal(snapshot.odevler, idToKey)
+      applyWeeklyPointsToLocal(snapshot.haftalikPuanlar, snapshot.haftaBaslangic, idToKey)
       syncStatus.value = 'live'
       lastSyncAt.value = new Date().toISOString()
     } catch {
@@ -137,6 +147,10 @@ async function processOfflineQueueItem(item) {
   if (!isSupabaseConfigured) return true
   if (item.type === 'task_completion') {
     await pushTaskCompletion(item.payload)
+    return true
+  }
+  if (item.type === 'reward_total') {
+    await pushRewardTotal(item.payload)
     return true
   }
   if (item.type === 'daily_exception') {
@@ -214,6 +228,15 @@ function applyProgramRowsToLocal(rows, profileIdToKey) {
   })
 }
 
+function sortHomeworks(list) {
+  return [...(list || [])].sort((a, b) => {
+    if (Boolean(a.tamamlandi) !== Boolean(b.tamamlandi)) {
+      return a.tamamlandi ? 1 : -1
+    }
+    return String(a.teslim_tarihi || '').localeCompare(String(b.teslim_tarihi || ''))
+  })
+}
+
 function applyHomeworkRowsToLocal(rows, idToKey) {
   const next = { grade7: [], grade3: [] }
   for (const row of rows || []) {
@@ -221,8 +244,24 @@ function applyHomeworkRowsToLocal(rows, idToKey) {
     if (!key) continue
     next[key].push(row)
   }
-  homeworks.grade7 = next.grade7
-  homeworks.grade3 = next.grade3
+  ;['grade7', 'grade3'].forEach((k) => {
+    const localPending = (homeworks[k] || []).filter((item) => item?.localOnly)
+    const merged = sortHomeworks([...next[k], ...localPending])
+    homeworks[k] = merged
+    state.homeworks[k] = merged
+  })
+}
+
+function applyWeeklyPointsToLocal(haftalikPuanlar, haftaBaslangic, idToKey) {
+  if (!haftalikPuanlar || typeof haftalikPuanlar !== 'object') return
+  serverWeeklyPoints.weekStart = haftaBaslangic || getWeekStartKey(nowRef.value)
+  serverWeeklyPoints.grade7 = 0
+  serverWeeklyPoints.grade3 = 0
+  for (const [profilId, total] of Object.entries(haftalikPuanlar)) {
+    const key = idToKey[profilId]
+    if (!key) continue
+    serverWeeklyPoints[key] = Math.max(0, Number(total) || 0)
+  }
 }
 
 function applyGunSonuRowsToLocal(rows, idToKey) {
@@ -314,6 +353,7 @@ async function initSupabaseSync(force = false) {
       })
       applyGunSonuRowsToLocal(snapshot.gunSonuKayitlari, idToKey)
       applyHomeworkRowsToLocal(snapshot.odevler, idToKey)
+      applyWeeklyPointsToLocal(snapshot.haftalikPuanlar, snapshot.haftaBaslangic, idToKey)
 
       lastSyncAt.value = new Date().toISOString()
     }
@@ -389,6 +429,7 @@ export function useAppState() {
   })
   const formattedHHMM = computed(() => formattedClock.value.slice(0, 5))
   const todayKey = computed(() => getDateKey(effectiveNow.value))
+  const weekStartKey = computed(() => getWeekStartKey(effectiveNow.value))
 
   const quietModeActive = computed(() => isQuietWindow(nowMinutes.value))
   const quietWarningActive = computed(() => isQuietWarningWindow(nowMinutes.value))
@@ -416,14 +457,24 @@ export function useAppState() {
       ensureDayLog('grade3').bufferUsed = true
     }
     if (isSupabaseConfigured && configuredFamilyId) {
+      const tamponDk = state.bufferEnabled ? state.bufferMinutes : 0
+      if (!isOnline.value) {
+        enqueueOfflineAction({
+          type: 'buffer_state',
+          payload: { aileId: configuredFamilyId, tamponDk, dateKey: todayKey.value },
+        })
+        pendingQueueCount.value = loadOfflineQueue().length
+        return
+      }
       try {
-        await pushBufferState(
-          configuredFamilyId,
-          state.bufferEnabled ? state.bufferMinutes : 0,
-          todayKey.value
-        )
+        await pushBufferState(configuredFamilyId, tamponDk, todayKey.value)
         lastSyncAt.value = new Date().toISOString()
       } catch (err) {
+        enqueueOfflineAction({
+          type: 'buffer_state',
+          payload: { aileId: configuredFamilyId, tamponDk, dateKey: todayKey.value },
+        })
+        pendingQueueCount.value = loadOfflineQueue().length
         lastSyncError.value = err?.message || 'Tampon Supabase’e yazılamadı.'
       }
     }
@@ -469,7 +520,14 @@ export function useAppState() {
 
   function getDayScheduleMeta(profileId, jsDay = dayIndex.value, dateKey = todayKey.value) {
     const seedDay = PROFILES[profileId]?.schedule?.[jsDay] || { minQuestions: 0, note: '', blocks: [] }
-    const rawBlocks = getDayBlocks(profileId, jsDay)
+    let rawBlocks = [...getDayBlocks(profileId, jsDay)]
+    // Eski DB şablonunda günün son yatma görevi eksikse varsayılan yatma bloğunu ekle
+    if (rawBlocks.length > 0 && !rawBlocks.some((b) => isParentOnlyApprovalBlock(b))) {
+      const seedSleep = (seedDay.blocks || []).find((b) => isParentOnlyApprovalBlock(b))
+      if (seedSleep) {
+        rawBlocks = [...rawBlocks, { ...seedSleep }].sort((a, b) => a.start.localeCompare(b.start))
+      }
+    }
     const customSum = rawBlocks.reduce((s, b) => s + Number(b.targetQuestions || 0), 0)
     const baseMin = customSum > 0 ? customSum : seedDay.minQuestions
 
@@ -527,17 +585,29 @@ export function useAppState() {
     return setDailyException(profileId, { hafifGun: !ex.hafifGun }, dateKey)
   }
 
-  async function toggleBlockComplete(profileId, block) {
+  async function toggleBlockComplete(profileId, block, { role = 'student' } = {}) {
+    // Son görev olan yatma/uyku bloğu yalnızca ebeveyn tarafından onaylanabilir!
+    if (isParentOnlyApprovalBlock(block) && role !== 'parent') {
+      return { completed: false, blocked: true, rewardDelta: 0 }
+    }
+
     const log = ensureDayLog(profileId)
     const idx = log.completedBlockIds.indexOf(block.id)
     const rewardDelta = profileId === 'grade7' ? (block.xp || 20) : (block.stars || 2)
     let completed = false
+
+    const wkKey = `${profileId}:${weekStartKey.value}`
+    if (!state.weeklyRewardLogs) state.weeklyRewardLogs = {}
 
     if (idx === -1) {
       completed = true
       log.completedBlockIds.push(block.id)
       if (profileId === 'grade7') state.rewards.grade7.xp += rewardDelta
       else state.rewards.grade3.stars += rewardDelta
+      state.weeklyRewardLogs[wkKey] = Math.max(0, Number(state.weeklyRewardLogs[wkKey] || 0) + rewardDelta)
+      if (serverWeeklyPoints.weekStart === weekStartKey.value && typeof serverWeeklyPoints[profileId] === 'number') {
+        serverWeeklyPoints[profileId] = Math.max(0, serverWeeklyPoints[profileId] + rewardDelta)
+      }
       if (block.category === 'rota') log.rotaDone = true
     } else {
       completed = false
@@ -546,6 +616,10 @@ export function useAppState() {
         state.rewards.grade7.xp = Math.max(0, state.rewards.grade7.xp - rewardDelta)
       } else {
         state.rewards.grade3.stars = Math.max(0, state.rewards.grade3.stars - rewardDelta)
+      }
+      state.weeklyRewardLogs[wkKey] = Math.max(0, Number(state.weeklyRewardLogs[wkKey] || 0) - rewardDelta)
+      if (serverWeeklyPoints.weekStart === weekStartKey.value && typeof serverWeeklyPoints[profileId] === 'number') {
+        serverWeeklyPoints[profileId] = Math.max(0, serverWeeklyPoints[profileId] - rewardDelta)
       }
       if (block.category === 'rota') log.rotaDone = false
     }
@@ -606,9 +680,15 @@ export function useAppState() {
       category: newBlock.category || 'questions',
       isQuiet: newBlock.category === 'quiet' || (newBlock.start === '20:00' && newBlock.end === '20:30'),
       targetQuestions: Number(newBlock.targetQuestions || 0),
-      xp: Number(newBlock.targetQuestions || 0) > 0 ? Number(newBlock.targetQuestions) : 20,
-      stars: 2,
-      detail: newBlock.detail || (Number(newBlock.targetQuestions || 0) > 0 ? `Hedef: ${newBlock.targetQuestions} soru` : 'Program bloğu'),
+      xp: newBlock.category === 'sleep' ? 10 : (Number(newBlock.targetQuestions || 0) > 0 ? Number(newBlock.targetQuestions) : 20),
+      stars: newBlock.category === 'sleep' ? 1 : 2,
+      detail: newBlock.detail || (
+        newBlock.category === 'sleep'
+          ? buildBedtimeDetail(newBlock.end || 'uyku saati', 'Ekranlar dışarıda.')
+          : Number(newBlock.targetQuestions || 0) > 0
+            ? `Hedef: ${newBlock.targetQuestions} soru`
+            : 'Program bloğu'
+      ),
     }
 
     const dbProfilId = state.dbProfileIds[profileId]
@@ -629,6 +709,7 @@ export function useAppState() {
 
     current.push(localBlock)
     current.sort((a, b) => a.start.localeCompare(b.start))
+    if (!state.customSchedules[profileId]) state.customSchedules[profileId] = {}
     state.customSchedules[profileId][jsDay] = current
   }
 
@@ -636,12 +717,18 @@ export function useAppState() {
     const current = [...getDayBlocks(profileId, jsDay)]
     const idx = current.findIndex((b) => b.id === blockId)
     if (idx === -1) return
+    const nextCat = patch.category ?? current[idx].category
     const updated = {
       ...current[idx],
       ...patch,
-      isQuiet: (patch.category ?? current[idx].category) === 'quiet' ||
+      isQuiet: nextCat === 'quiet' ||
         ((patch.start ?? current[idx].start) === '20:00' && (patch.end ?? current[idx].end) === '20:30'),
       targetQuestions: Number(patch.targetQuestions ?? current[idx].targetQuestions ?? 0),
+      detail: patch.detail ?? (
+        nextCat === 'sleep'
+          ? buildBedtimeDetail(patch.end ?? current[idx].end ?? 'uyku saati', 'Ekranlar dışarıda.')
+          : current[idx].detail
+      ),
     }
 
     const dbProfilId = state.dbProfileIds[profileId]
@@ -658,6 +745,7 @@ export function useAppState() {
 
     current[idx] = updated
     current.sort((a, b) => a.start.localeCompare(b.start))
+    if (!state.customSchedules[profileId]) state.customSchedules[profileId] = {}
     state.customSchedules[profileId][jsDay] = current
   }
 
@@ -668,6 +756,7 @@ export function useAppState() {
       await deleteProgramBlock(blockId)
       lastSyncAt.value = new Date().toISOString()
     }
+    if (!state.customSchedules[profileId]) state.customSchedules[profileId] = {}
     state.customSchedules[profileId][jsDay] = current
   }
 
@@ -756,15 +845,47 @@ export function useAppState() {
   }
 
   async function addHomework(profileId, { ders, icerik, teslimTarihi }) {
-    const dbProfilId = state.dbProfileIds[profileId]
+    let dbProfilId = state.dbProfileIds[profileId]
+
+    // Sayfa yeni açıldığında profil ID'leri henüz gelmediyse önce sunucudan çek
+    if (isSupabaseConfigured && !dbProfilId && configuredFamilyId) {
+      try {
+        const snapshot = await fetchFamilySnapshot(configuredFamilyId, todayKey.value)
+        if (snapshot?.profiller?.length) {
+          snapshot.profiller.forEach((p) => {
+            const key = mapProfileRowToKey(p)
+            state.dbProfileIds[key] = p.id
+            applyProfileRowToLocal(p, key)
+          })
+          dbProfilId = state.dbProfileIds[profileId]
+        }
+      } catch {
+        // Aşağıda net hata döner
+      }
+    }
+
     if (isSupabaseConfigured && dbProfilId) {
       const res = await addHomeworkOnServer(dbProfilId, { ders, icerik, teslimTarihi })
       if (res?.ok && res.odev) {
-        homeworks[profileId] = [...(homeworks[profileId] || []), res.odev]
-          .sort((a, b) => String(a.teslim_tarihi).localeCompare(String(b.teslim_tarihi)))
+        const sorted = sortHomeworks([...(homeworks[profileId] || []), res.odev])
+        homeworks[profileId] = sorted
+        state.homeworks[profileId] = sorted
+        lastSyncAt.value = new Date().toISOString()
+        return res
       }
-      return res
+      return {
+        ok: false,
+        error: res?.error || 'Ödev sunucuya kaydedilemedi.',
+      }
     }
+
+    if (isSupabaseConfigured && !dbProfilId) {
+      return {
+        ok: false,
+        error: 'Öğrenci profili sunucudan yüklenemedi. İnternet bağlantısını kontrol edip tekrar deneyin.',
+      }
+    }
+
     const localItem = {
       id: `hw-${Date.now()}`,
       profil_id: profileId,
@@ -772,25 +893,52 @@ export function useAppState() {
       icerik,
       teslim_tarihi: teslimTarihi,
       tamamlandi: false,
+      localOnly: true,
     }
-    homeworks[profileId] = [...(homeworks[profileId] || []), localItem]
+    const sorted = sortHomeworks([...(homeworks[profileId] || []), localItem])
+    homeworks[profileId] = sorted
+    state.homeworks[profileId] = sorted
     return { ok: true, odev: localItem }
   }
 
   async function toggleHomework(profileId, hw) {
     const nextDone = !hw.tamamlandi
     const target = (homeworks[profileId] || []).find((x) => x.id === hw.id)
-    if (target) target.tamamlandi = nextDone
-    if (isSupabaseConfigured && typeof hw.id === 'string' && !hw.id.startsWith('hw-')) {
-      await toggleHomeworkOnServer(hw.id, nextDone)
+    if (target) {
+      target.tamamlandi = nextDone
+      homeworks[profileId] = sortHomeworks(homeworks[profileId])
+      state.homeworks[profileId] = homeworks[profileId]
     }
+    if (isSupabaseConfigured && typeof hw.id === 'string' && !hw.id.startsWith('hw-')) {
+      const res = await toggleHomeworkOnServer(hw.id, nextDone)
+      if (res && res.ok === false) {
+        if (target) {
+          target.tamamlandi = !nextDone
+          homeworks[profileId] = sortHomeworks(homeworks[profileId])
+          state.homeworks[profileId] = homeworks[profileId]
+        }
+        return res
+      }
+      lastSyncAt.value = new Date().toISOString()
+    }
+    return { ok: true }
   }
 
   async function removeHomework(profileId, odevId) {
-    homeworks[profileId] = (homeworks[profileId] || []).filter((x) => x.id !== odevId)
+    const prev = [...(homeworks[profileId] || [])]
+    const next = prev.filter((x) => x.id !== odevId)
+    homeworks[profileId] = next
+    state.homeworks[profileId] = next
     if (isSupabaseConfigured && typeof odevId === 'string' && !odevId.startsWith('hw-')) {
-      await deleteHomeworkOnServer(odevId)
+      const res = await deleteHomeworkOnServer(odevId)
+      if (res && res.ok === false) {
+        homeworks[profileId] = prev
+        state.homeworks[profileId] = prev
+        return res
+      }
+      lastSyncAt.value = new Date().toISOString()
     }
+    return { ok: true }
   }
 
   function getEndOfDayEntry(profileId, dateKey = todayKey.value) {
@@ -866,6 +1014,14 @@ export function useAppState() {
     if (summary.toplam_cozulen > 0) log.questionsSolved = summary.toplam_cozulen
     if (Number(entry.kitap_sayfa) > 0) log.readingPages = Number(entry.kitap_sayfa)
     log.rotaDone = true
+
+    // ROTA süre aşımı cezası önceden kesildiyse ve kayıt sonradan tamamlandıysa iade et
+    if (log.rotaExpiredPenalized) {
+      const rule = PENALTY_RULES[profileId] || PENALTY_RULES.grade7
+      log.rotaExpiredPenalized = false
+      addReward(profileId, rule.missedRota)
+      syncRewardTotalToDb(profileId)
+    }
 
     return { saved, rotaResult }
   }
@@ -960,11 +1116,62 @@ export function useAppState() {
     log.rotaDone = !log.rotaDone
   }
 
-  function addReward(profileId, amount) {
+  function addReward(profileId, amount, { trackWeekly = true } = {}) {
+    let actualDelta = 0
     if (profileId === 'grade7') {
-      state.rewards.grade7.xp = Math.max(0, state.rewards.grade7.xp + amount)
+      const prev = state.rewards.grade7.xp
+      const next = Math.max(0, Math.round(prev + amount))
+      state.rewards.grade7.xp = next
+      actualDelta = next - prev
     } else {
-      state.rewards.grade3.stars = Math.max(0, state.rewards.grade3.stars + amount)
+      const prev = state.rewards.grade3.stars
+      const next = Math.max(0, Math.round(prev + amount))
+      state.rewards.grade3.stars = next
+      actualDelta = next - prev
+    }
+    if (trackWeekly && actualDelta !== 0) {
+      if (!state.weeklyRewardAdjustments) state.weeklyRewardAdjustments = {}
+      const wkKey = `${profileId}:${weekStartKey.value}`
+      state.weeklyRewardAdjustments[wkKey] = Number(state.weeklyRewardAdjustments[wkKey] || 0) + actualDelta
+    }
+    return actualDelta
+  }
+
+  /**
+   * Hafta Sonu Ortak Aile Barı için YALNIZCA bu haftanın (Pazartesi–Pazar) puanını döndürür.
+   * Her Pazartesi 00:00'da weekStartKey değiştiğinde otomatik 0'dan başlar.
+   */
+  function getWeeklyRewardPoints(profileId) {
+    const wk = weekStartKey.value
+    const wkKey = `${profileId}:${wk}`
+    const baseBlockPts =
+      serverWeeklyPoints.weekStart === wk && typeof serverWeeklyPoints[profileId] === 'number'
+        ? serverWeeklyPoints[profileId]
+        : Number(state.weeklyRewardLogs?.[wkKey] || 0)
+    const adj = Number(state.weeklyRewardAdjustments?.[wkKey] || 0)
+    return Math.max(0, Math.round(baseBlockPts + adj))
+  }
+
+  async function syncRewardTotalToDb(profileId) {
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (!isSupabaseConfigured || !dbProfilId) return
+    const payload = {
+      profilId: dbProfilId,
+      profileMod: profileId === 'grade3' ? 'ilkokul' : 'lgs',
+      newRewardTotal: Math.max(0, Math.round(profileId === 'grade7' ? state.rewards.grade7.xp : state.rewards.grade3.stars)),
+    }
+    if (!isOnline.value) {
+      enqueueOfflineAction({ type: 'reward_total', payload })
+      pendingQueueCount.value = loadOfflineQueue().length
+      return
+    }
+    try {
+      await pushRewardTotal(payload)
+      lastSyncAt.value = new Date().toISOString()
+    } catch (err) {
+      enqueueOfflineAction({ type: 'reward_total', payload })
+      pendingQueueCount.value = loadOfflineQueue().length
+      lastSyncError.value = err?.message || 'Puan güncellemesi çevrimdışı kuyruğa alındı.'
     }
   }
 
@@ -1024,62 +1231,170 @@ export function useAppState() {
   /**
    * Ebeveyn PIN onayı ile geçmiş / kilitli bloğu açıp tamamla (Trafik ışığı: Sarı).
    */
+  async function syncBedtimeTaskToDb(profileId, block, { tamamlandi, xpKazanim = 0, dateKey = todayKey.value }) {
+    const dbProfilId = state.dbProfileIds[profileId]
+    if (!isSupabaseConfigured || !dbProfilId) return
+    const isUuid = typeof block?.id === 'string' && block.id.includes('-') && block.id.length > 20
+    if (!isUuid) {
+      await syncRewardTotalToDb(profileId)
+      return
+    }
+    const payload = {
+      profilId: dbProfilId,
+      blokId: block.id,
+      tamamlandi: Boolean(tamamlandi),
+      xpKazanim: Math.max(0, Math.round(xpKazanim)),
+      tarih: dateKey,
+      profileMod: profileId === 'grade3' ? 'ilkokul' : 'lgs',
+      newRewardTotal: Math.max(0, Math.round(profileId === 'grade7' ? state.rewards.grade7.xp : state.rewards.grade3.stars)),
+    }
+    if (!isOnline.value) {
+      enqueueOfflineAction({ type: 'task_completion', payload })
+      pendingQueueCount.value = loadOfflineQueue().length
+      return
+    }
+    try {
+      await pushTaskCompletion(payload)
+      lastSyncAt.value = new Date().toISOString()
+    } catch (err) {
+      enqueueOfflineAction({ type: 'task_completion', payload })
+      pendingQueueCount.value = loadOfflineQueue().length
+      lastSyncError.value = err?.message || 'Çevrimdışı kuyruğa alındı.'
+    }
+  }
+
   /**
-   * Ebeveyn "Yatılmadı / Geç Yattı" işaretlediğinde:
-   * - Çocuk yarım puan/yıldız alır (3. sınıf: +0.5 ⭐, 7. sınıf: +5 XP).
+   * Ebeveyn "Geç Yattı / Oda Eksik" işaretlediğinde:
+   * - Ödül ve ceza yoktur (0 puan).
    * - Ertesi gün çocuk ekranında nazik hatırlatma mesajı gösterilir.
    */
-  function markLateBedtime(profileId, block, dateKey = todayKey.value) {
+  async function markLateBedtime(profileId, block, dateKey = todayKey.value) {
     const log = ensureDayLog(profileId, dateKey)
+    if (!Array.isArray(log.parentApprovedBlockIds)) log.parentApprovedBlockIds = []
     if (!state.lateBedtimes) state.lateBedtimes = {}
     const key = `${profileId}:${dateKey}`
-    if (!state.lateBedtimes[key]) {
-      state.lateBedtimes[key] = true
-      const halfReward = profileId === 'grade3' ? 0.5 : 5
-      addReward(profileId, halfReward)
-    }
+    state.lateBedtimes[key] = 'late'
+    log.bedtimeOutcome = 'late'
+    log.bedtimeRewardDelta = 0
     if (block?.id && !log.parentApprovedBlockIds.includes(block.id)) {
       log.parentApprovedBlockIds.push(block.id)
     }
     if (block?.id && !log.completedBlockIds.includes(block.id)) {
       log.completedBlockIds.push(block.id)
     }
-  }
-
-  function wasLateBedtimeYesterday(profileId) {
-    const d = new Date(effectiveNow.value)
-    d.setDate(d.getDate() - 1)
-    const yKey = getDateKey(d)
-    return Boolean(state.lateBedtimes?.[`${profileId}:${yKey}`])
+    await syncBedtimeTaskToDb(profileId, block, { tamamlandi: true, xpKazanim: 0, dateKey })
   }
 
   /**
-   * Acımasız olmayan hafif eksi puan:
+   * Ebeveyn "Kurala Uymadı / Oda Dağınık" işaretlediğinde:
+   * - 7. Sınıf: -10 XP, 3. Sınıf: -2 ⭐ (0 tabanlı, Supabase'e kalıcı yazılır).
+   * - Ertesi gün çocuk ekranında hatırlatma gösterilir.
+   */
+  async function markFailedBedtime(profileId, block, dateKey = todayKey.value) {
+    const log = ensureDayLog(profileId, dateKey)
+    if (!Array.isArray(log.parentApprovedBlockIds)) log.parentApprovedBlockIds = []
+    if (!state.lateBedtimes) state.lateBedtimes = {}
+    const key = `${profileId}:${dateKey}`
+    const rule = PENALTY_RULES[profileId] || PENALTY_RULES.grade7
+    if (log.bedtimeOutcome !== 'failed') {
+      const actualDelta = addReward(profileId, -rule.failedBedtime)
+      log.bedtimeOutcome = 'failed'
+      log.bedtimeRewardDelta = actualDelta
+    }
+    state.lateBedtimes[key] = 'failed'
+    if (block?.id && !log.parentApprovedBlockIds.includes(block.id)) {
+      log.parentApprovedBlockIds.push(block.id)
+    }
+    if (block?.id && !log.completedBlockIds.includes(block.id)) {
+      log.completedBlockIds.push(block.id)
+    }
+    await syncBedtimeTaskToDb(profileId, block, { tamamlandi: true, xpKazanim: 0, dateKey })
+  }
+
+  function getBedtimeChecklist(profileId, dateKey = todayKey.value) {
+    const log = getDayLog(profileId, dateKey)
+    return {
+      el_yuz: Boolean(log.bedtimeChecklist?.el_yuz),
+      dis: Boolean(log.bedtimeChecklist?.dis),
+      canta_oda: Boolean(log.bedtimeChecklist?.canta_oda),
+    }
+  }
+
+  function toggleBedtimeChecklistItem(profileId, itemKey, dateKey = todayKey.value) {
+    const log = ensureDayLog(profileId, dateKey)
+    if (!log.bedtimeChecklist) {
+      log.bedtimeChecklist = { el_yuz: false, dis: false, canta_oda: false }
+    }
+    log.bedtimeChecklist[itemKey] = !log.bedtimeChecklist[itemKey]
+    const entryKey = `${profileId}:${dateKey}`
+    if (state.endOfDayEntries?.[entryKey]) {
+      state.endOfDayEntries[entryKey].yatma_onaylari = {
+        ...(state.endOfDayEntries[entryKey].yatma_onaylari || {}),
+        ...log.bedtimeChecklist,
+      }
+    }
+    return { ...log.bedtimeChecklist }
+  }
+
+  function getYesterdayBedtimeNotice(profileId) {
+    const d = new Date(effectiveNow.value)
+    d.setDate(d.getDate() - 1)
+    const yKey = getDateKey(d)
+    const val = state.lateBedtimes?.[`${profileId}:${yKey}`]
+    if (!val) return null
+    return val === 'failed' ? 'failed' : 'late'
+  }
+
+  function wasLateBedtimeYesterday(profileId) {
+    return Boolean(getYesterdayBedtimeNotice(profileId))
+  }
+
+  /**
+   * Otomatik kural cezası — Kaçırılan çalışma bloğu:
    * Geçmişte kalmış (refIndex - 2 ve daha eski) ve ne tamamlanmış ne de ebeveyn onaylı
-   * olan her çalışma bloğu için YALNIZCA 1 KEZ hafif eksi puan uygular:
+   * olan her çalışma bloğu için YALNIZCA 1 KEZ hafif eksi puan uygular ve Supabase'e yazar:
    * - 7. Sınıf: -5 XP
    * - 3. Sınıf: -1 ⭐
    */
   function applyGentleMissedPenalties(profileId, blocks = [], currentMinutes = nowMinutes.value) {
     const log = ensureDayLog(profileId)
+    if (log.excuseShieldUsed) return 0
     if (!Array.isArray(log.penalizedBlockIds)) log.penalizedBlockIds = []
     const refIdx = findReferenceBlockIndex(blocks, currentMinutes)
     if (refIdx < 2) return 0
 
+    const rule = PENALTY_RULES[profileId] || PENALTY_RULES.grade7
     let totalPenalty = 0
     for (let i = 0; i <= refIdx - 2; i++) {
       const b = blocks[i]
-      if (!b || b.isQuiet || b.category === 'meal' || b.category === 'sleep' || b.category === 'reward') continue
+      if (!b || b.isQuiet || isParentOnlyApprovalBlock(b) || b.category === 'meal' || b.category === 'reward') continue
       if (log.completedBlockIds.includes(b.id)) continue
       if ((log.parentApprovedBlockIds || []).includes(b.id)) continue
       if (log.penalizedBlockIds.includes(b.id)) continue
 
       log.penalizedBlockIds.push(b.id)
-      const penalty = profileId === 'grade3' ? -1 : -5
-      addReward(profileId, penalty)
-      totalPenalty += Math.abs(penalty)
+      addReward(profileId, -rule.missedBlock)
+      totalPenalty += rule.missedBlock
+    }
+    if (totalPenalty > 0) {
+      syncRewardTotalToDb(profileId)
     }
     return totalPenalty
+  }
+
+  /**
+   * Otomatik kural cezası — Gün Sonu ROTA girilmezse (süre dolduğunda, gün başına 1 kez):
+   * - 7. Sınıf: -10 XP
+   * - 3. Sınıf: -2 ⭐
+   */
+  function applyMissedRotaPenalty(profileId, dateKey = todayKey.value) {
+    const log = ensureDayLog(profileId, dateKey)
+    if (log.excuseShieldUsed || log.rotaDone || log.rotaExpiredPenalized) return 0
+    const rule = PENALTY_RULES[profileId] || PENALTY_RULES.grade7
+    log.rotaExpiredPenalized = true
+    addReward(profileId, -rule.missedRota)
+    syncRewardTotalToDb(profileId)
+    return rule.missedRota
   }
 
   async function approvePastBlockAsParent(profileId, block) {
@@ -1088,13 +1403,75 @@ export function useAppState() {
     if (!log.parentApprovedBlockIds.includes(block.id)) {
       log.parentApprovedBlockIds.push(block.id)
     }
+
+    // Daha önce otomatik kaçırılan blok cezası kesildiyse ebeveyn onayıyla iade et
+    if (Array.isArray(log.penalizedBlockIds) && log.penalizedBlockIds.includes(block.id)) {
+      log.penalizedBlockIds = log.penalizedBlockIds.filter((id) => id !== block.id)
+      const rule = PENALTY_RULES[profileId] || PENALTY_RULES.grade7
+      addReward(profileId, rule.missedBlock)
+    }
+
+    if (isParentOnlyApprovalBlock(block)) {
+      log.bedtimeChecklist = { el_yuz: true, dis: true, canta_oda: true }
+      const entryKey = `${profileId}:${todayKey.value}`
+      if (state.endOfDayEntries?.[entryKey]) {
+        state.endOfDayEntries[entryKey].yatma_onaylari = { el_yuz: true, dis: true, canta_oda: true }
+      }
+      if (state.lateBedtimes?.[entryKey]) {
+        delete state.lateBedtimes[entryKey]
+      }
+      log.bedtimeOutcome = 'on_time'
+      const rewardDelta = profileId === 'grade7' ? (block.xp || 10) : (block.stars || 1)
+      log.bedtimeRewardDelta = rewardDelta
+    }
     if (!log.completedBlockIds.includes(block.id)) {
-      await toggleBlockComplete(profileId, block)
+      await toggleBlockComplete(profileId, block, { role: 'parent' })
+    }
+  }
+
+  async function revokeParentBlockApproval(profileId, block) {
+    const log = ensureDayLog(profileId)
+    if (Array.isArray(log.parentApprovedBlockIds)) {
+      log.parentApprovedBlockIds = log.parentApprovedBlockIds.filter((id) => id !== block.id)
+    }
+    const entryKey = `${profileId}:${todayKey.value}`
+    if (isParentOnlyApprovalBlock(block)) {
+      const outcome = log.bedtimeOutcome || (state.lateBedtimes?.[entryKey] === 'failed' ? 'failed' : state.lateBedtimes?.[entryKey] ? 'late' : null)
+      if (state.lateBedtimes?.[entryKey]) {
+        delete state.lateBedtimes[entryKey]
+      }
+      const idx = log.completedBlockIds.indexOf(block.id)
+      if (idx !== -1) log.completedBlockIds.splice(idx, 1)
+
+      if (outcome === 'late' || outcome === 'failed') {
+        const appliedDelta = Number(log.bedtimeRewardDelta || 0)
+        if (appliedDelta !== 0) {
+          addReward(profileId, -appliedDelta)
+        }
+        log.bedtimeOutcome = null
+        log.bedtimeRewardDelta = 0
+        await syncBedtimeTaskToDb(profileId, block, { tamamlandi: false, xpKazanim: 0, dateKey: todayKey.value })
+        return
+      }
+      log.bedtimeOutcome = null
+      log.bedtimeRewardDelta = 0
+      const fullReward = profileId === 'grade7' ? (block.xp || 10) : (block.stars || 1)
+      addReward(profileId, -fullReward, { trackWeekly: false })
+      const wkKey = `${profileId}:${weekStartKey.value}`
+      state.weeklyRewardLogs[wkKey] = Math.max(0, Number(state.weeklyRewardLogs?.[wkKey] || 0) - fullReward)
+      if (serverWeeklyPoints.weekStart === weekStartKey.value && typeof serverWeeklyPoints[profileId] === 'number') {
+        serverWeeklyPoints[profileId] = Math.max(0, serverWeeklyPoints[profileId] - fullReward)
+      }
+      await syncBedtimeTaskToDb(profileId, block, { tamamlandi: false, xpKazanim: 0, dateKey: todayKey.value })
+      return
+    }
+    if (log.completedBlockIds.includes(block.id)) {
+      await toggleBlockComplete(profileId, block, { role: 'parent' })
     }
   }
 
   /**
-   * Haftalık 1 Mazeret Kalkanı (ebeveyn onayıyla seriyi kurtarır, Trafik ışığı: Mavi).
+   * Haftalık 1 Mazeret Kalkanı (ebeveyn onayıyla seriyi kurtarır, bugünkü otomatik cezaları iade eder).
    */
   function applyExcuseShield(profileId, dateKey = todayKey.value) {
     if (state.excuseShields[profileId]?.usedThisWeek) {
@@ -1102,11 +1479,25 @@ export function useAppState() {
     }
     const log = ensureDayLog(profileId, dateKey)
     log.excuseShieldUsed = true
+    const rule = PENALTY_RULES[profileId] || PENALTY_RULES.grade7
+    let refunded = 0
+    if (Array.isArray(log.penalizedBlockIds) && log.penalizedBlockIds.length > 0) {
+      refunded += log.penalizedBlockIds.length * rule.missedBlock
+      log.penalizedBlockIds = []
+    }
+    if (log.rotaExpiredPenalized) {
+      refunded += rule.missedRota
+      log.rotaExpiredPenalized = false
+    }
+    if (refunded > 0) {
+      addReward(profileId, refunded)
+      syncRewardTotalToDb(profileId)
+    }
     state.excuseShields[profileId] = {
       usedThisWeek: true,
       lastUsedDate: dateKey,
     }
-    return { ok: true }
+    return { ok: true, refunded }
   }
 
   /**
@@ -1234,8 +1625,13 @@ export function useAppState() {
 
   function getWeeklySolvedQuestions(profileId) {
     const prefix = `${profileId}:`
+    const wk = weekStartKey.value
     return Object.entries(state.dailyLogs)
-      .filter(([k]) => k.startsWith(prefix))
+      .filter(([k]) => {
+        if (!k.startsWith(prefix)) return false
+        const dKey = k.slice(prefix.length)
+        return dKey >= wk
+      })
       .reduce((sum, [, log]) => sum + (log?.questionsSolved || 0), 0)
   }
 
@@ -1251,6 +1647,13 @@ export function useAppState() {
       delete state[k]
     })
     Object.assign(state, fresh)
+    homeworks.grade7 = []
+    homeworks.grade3 = []
+    endOfDaySyncStatus.grade7 = null
+    endOfDaySyncStatus.grade3 = null
+    serverWeeklyPoints.weekStart = null
+    serverWeeklyPoints.grade7 = null
+    serverWeeklyPoints.grade3 = null
     parentVerified.value = false
     setParentSessionToken(null)
     nowRef.value = getEffectiveNow(state.simulation)
@@ -1271,6 +1674,7 @@ export function useAppState() {
     formattedClock,
     formattedHHMM,
     todayKey,
+    weekStartKey,
     quietModeActive,
     quietWarningActive,
     syncStatus,
@@ -1322,15 +1726,22 @@ export function useAppState() {
     markAtDesk,
     recordMicroCheck,
     approvePastBlockAsParent,
+    revokeParentBlockApproval,
     markLateBedtime,
+    markFailedBedtime,
+    getBedtimeChecklist,
+    toggleBedtimeChecklistItem,
+    getYesterdayBedtimeNotice,
     wasLateBedtimeYesterday,
     applyGentleMissedPenalties,
+    applyMissedRotaPenalty,
     applyExcuseShield,
     sendQuietHelpRequest,
     acknowledgeHelpRequest,
     updateFamilyGoalReward,
     getTrafficLightHistory,
     getBadgeStats,
+    getWeeklyRewardPoints,
     getWeeklySolvedQuestions,
     resetAllData,
     getProfile,

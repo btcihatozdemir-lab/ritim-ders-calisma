@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { buildAiSchedulePrompt, parseAndValidateAiSchedule, gunNoToJsDay } from '../utils/scheduleMapper.js'
 import { DAY_SHORT_NAMES } from '../data/seedSchedule.js'
 import { aiEdgeFunctionEnabled } from '../services/supabaseClient.js'
@@ -12,16 +12,27 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'import-blocks'])
 
-const form = ref({
-  sinif: props.profileId === 'grade3' ? 3 : 7,
-  mod: props.profileId === 'grade3' ? 'ilkokul' : 'lgs',
-  kursSaatleri: props.profileId === 'grade3' ? 'Yok' : 'Salı 17:00-19:00, Çarşamba 16:00-18:00',
-  sporSaatleri: props.profileId === 'grade3' ? 'Pzt/Çar/Cum 16:00-18:00 Judo' : 'Yok',
-  uykuSaati: props.profileId === 'grade3' ? '21:15' : '22:30',
-  gunlukSoruHedefi: props.profileId === 'grade3' ? 25 : 90,
-  kitapSayfaHedefi: props.profileId === 'grade3' ? 15 : 30,
-  ekNotlar: 'Pazartesi-Perşembe sıfır eğlence ekranı. Akşam yemeği 18:30 (Salı 19:00).',
-})
+function defaultsForProfile(pid) {
+  return {
+    sinif: pid === 'grade3' ? 3 : 7,
+    mod: pid === 'grade3' ? 'ilkokul' : 'lgs',
+    kursSaatleri: pid === 'grade3' ? 'Yok' : 'Salı 17:00-19:00, Çarşamba 16:00-18:00',
+    sporSaatleri: pid === 'grade3' ? 'Pzt/Çar/Cum 16:00-18:00 Judo' : 'Yok',
+    uykuSaati: pid === 'grade3' ? '21:15' : '22:30',
+    gunlukSoruHedefi: pid === 'grade3' ? 25 : 90,
+    kitapSayfaHedefi: pid === 'grade3' ? 15 : 30,
+    ekNotlar: 'Pazartesi-Perşembe sıfır eğlence ekranı. Akşam yemeği 18:30 (Salı 19:00).',
+  }
+}
+
+const form = ref(defaultsForProfile(props.profileId))
+
+watch(
+  () => props.profileId,
+  (pid) => {
+    form.value = defaultsForProfile(pid)
+  }
+)
 
 const rawJson = ref('')
 const copied = ref(false)

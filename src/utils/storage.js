@@ -8,6 +8,9 @@ export function createDefaultProgressForDay() {
     startedBlockIds: [],
     parentApprovedBlockIds: [],
     penalizedBlockIds: [],
+    rotaExpiredPenalized: false,
+    bedtimeOutcome: null, // null | 'on_time' | 'late' | 'failed'
+    bedtimeRewardDelta: 0,
     deskCheckDoneIds: [],
     scratchpadCheckDoneIds: [],
     bufferUsed: false,
@@ -53,6 +56,11 @@ export function createDefaultState() {
     },
     // Faz 3: Gün sonu tam kayıtları (key: `${profileId}:${dateKey}`)
     endOfDayEntries: {},
+    // Öğretmen ödevleri yerel önbelleği
+    homeworks: {
+      grade7: [],
+      grade3: [],
+    },
     // Gün içi parçalı ROTA taslakları (key: `${profileId}:${dateKey}`)
     dailyRotaDrafts: {},
     // Ebeveynin "Yatılmadı / Geç Yattı" işaretlediği günler (key: `${profileId}:${dateKey}`)
@@ -72,13 +80,16 @@ export function createDefaultState() {
       grade7: { usedThisWeek: false, lastUsedDate: null },
       grade3: { usedThisWeek: false, lastUsedDate: null },
     },
-    // Faz 2.5: Hafta Sonu Ortak Aile Barı (yarıştırmayan ödül)
+    // Faz 2.5: Hafta Sonu Ortak Aile Barı (yarıştırmayan ödül — her Pazartesi sıfırlanır)
     familyGoal: {
       rewardTitle: 'Film Gecesi + Patlamış Mısır',
-      xpTarget: 600,
-      starsTarget: 40,
+      xpTarget: 1200,
+      starsTarget: 80,
       thresholdPct: 80,
     },
+    // Haftalık puan takibi (key: `${profileId}:${weekStartKey}`) — her Pazartesi 0'dan başlar
+    weeklyRewardLogs: {},
+    weeklyRewardAdjustments: {},
     // Faz 2.6: Tek güne özel istisnalar (key: `${profileId}:${dateKey}`)
     dailyExceptions: {},
     // Faz 2.8: Esnek 7 günlük sabah alarmları, uyku saati, sürekli koyu tema ve dönem modu
@@ -122,6 +133,10 @@ export function loadState() {
         grade3: parsed.dbProfileIds?.grade3 || null,
       },
       endOfDayEntries: parsed.endOfDayEntries || {},
+      homeworks: {
+        grade7: Array.isArray(parsed.homeworks?.grade7) ? parsed.homeworks.grade7 : [],
+        grade3: Array.isArray(parsed.homeworks?.grade3) ? parsed.homeworks.grade3 : [],
+      },
       dailyRotaDrafts: parsed.dailyRotaDrafts || {},
       lateBedtimes: parsed.lateBedtimes || {},
       rotaBridge: {
@@ -137,9 +152,13 @@ export function loadState() {
         grade3: { ...fallback.excuseShields.grade3, ...(parsed.excuseShields?.grade3 || {}) },
       },
       familyGoal: {
-        ...fallback.familyGoal,
-        ...(parsed.familyGoal || {}),
+        rewardTitle: parsed.familyGoal?.rewardTitle || fallback.familyGoal.rewardTitle,
+        xpTarget: fallback.familyGoal.xpTarget,
+        starsTarget: fallback.familyGoal.starsTarget,
+        thresholdPct: fallback.familyGoal.thresholdPct,
       },
+      weeklyRewardLogs: parsed.weeklyRewardLogs || {},
+      weeklyRewardAdjustments: parsed.weeklyRewardAdjustments || {},
       dailyExceptions: parsed.dailyExceptions || {},
       donemModu: parsed.donemModu || 'okul',
       forceDarkTheme: Boolean(parsed.forceDarkTheme),

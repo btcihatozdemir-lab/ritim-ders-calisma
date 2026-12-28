@@ -18,6 +18,7 @@ function dueBadge(teslimTarihi) {
   if (teslimTarihi < props.todayKey) return { text: 'Gecikti!', cls: 'bg-rose-500/20 text-rose-400 border-rose-400/40' }
   if (teslimTarihi === props.todayKey) return { text: 'Bugün!', cls: 'bg-amber-500/20 text-amber-400 border-amber-400/40' }
   const diffDays = Math.round((new Date(teslimTarihi) - new Date(props.todayKey)) / 86_400_000)
+  if (!Number.isFinite(diffDays)) return { text: '', cls: '' }
   if (diffDays === 1) return { text: 'Yarın', cls: 'bg-sky-500/20 text-sky-400 border-sky-400/40' }
   return { text: `${diffDays} gün kaldı`, cls: 'bg-slate-500/20 text-slate-300 border-slate-500/30' }
 }

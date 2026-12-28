@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { PROFILES, DAY_ORDER } from '../src/data/seedSchedule.js'
 import {
   jsDayToGunNo,
   gunNoToJsDay,
@@ -60,6 +61,33 @@ describe('Blok dönüşümleri (UI ↔ Supabase program_bloklari)', () => {
     expect(new Set(g3Rows.map((r) => r.gun_no)).size).toBe(7)
     expect(g7Rows.reduce((s, r) => s + r.soru_hedefi, 0)).toBe(620)
     expect(g3Rows.reduce((s, r) => s + r.soru_hedefi, 0)).toBe(160)
+  })
+
+  it('her iki profilde tüm 7 gün yatma göreviyle biter ve oda temizliği/toplu mu açıklaması içerir', () => {
+    for (const profileId of ['grade7', 'grade3']) {
+      for (const dayIdx of DAY_ORDER) {
+        const blocks = PROFILES[profileId].schedule[dayIdx].blocks
+        const last = blocks[blocks.length - 1]
+        expect(last.category).toBe('sleep')
+        const detailLower = last.detail.toLocaleLowerCase('tr-TR')
+        expect(detailLower).toContain('oda temizliği')
+        expect(detailLower).toContain('odası toplu mu')
+      }
+    }
+
+    const mappedSleep = dbRowToUiBlock({
+      id: 'sleep-uuid-1',
+      gun_no: 1,
+      baslangic: '22:20',
+      bitis: '22:30',
+      tur: 'sleep',
+      baslik: 'Yatma Hazırlığı & Uyku',
+      soru_hedefi: 0,
+      sira: 7,
+    })
+    expect(mappedSleep.category).toBe('sleep')
+    expect(mappedSleep.detail.toLocaleLowerCase('tr-TR')).toContain('oda temizliği')
+    expect(mappedSleep.detail.toLocaleLowerCase('tr-TR')).toContain('odası toplu mu')
   })
 })
 

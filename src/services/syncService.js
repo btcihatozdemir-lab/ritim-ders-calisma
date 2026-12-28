@@ -88,7 +88,14 @@ async function invokeRitimSync(action, payload = {}, aileId = configuredFamilyId
     body: { aileId, action, payload },
   })
   if (error) {
-    throw new Error(error.message || `ritim-sync(${action}) hatası.`)
+    let msg = error.message || `ritim-sync(${action}) hatası.`
+    try {
+      const ctx = await error.context?.json?.()
+      if (ctx?.error) msg = ctx.error
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new Error(msg)
   }
   if (data?.ok === false) {
     throw new Error(data.error || `ritim-sync(${action}) başarısız.`)
@@ -108,6 +115,8 @@ export async function fetchFamilySnapshot(aileId = configuredFamilyId, dateKey =
     aileDurum: data.aileDurum || null,
     programBloklari: data.programBloklari || [],
     gunlukGorevler: data.gunlukGorevler || [],
+    haftalikPuanlar: data.haftalikPuanlar || {},
+    haftaBaslangic: data.haftaBaslangic || null,
     gunlukIstisnalar: data.gunlukIstisnalar || [],
     gunSonuKayitlari: data.gunSonuKayitlari || [],
     odevler: data.odevler || [],
@@ -143,6 +152,22 @@ export async function pushTaskCompletion({
     tarih,
     profileMod,
     newRewardTotal,
+  })
+}
+
+/**
+ * Kaçırılan blok / ROTA / yatma cezası veya iadesi sonrası güncel XP / Yıldız toplamını Supabase'e yazar.
+ */
+export async function pushRewardTotal({
+  profilId,
+  profileMod = 'lgs',
+  newRewardTotal = 0,
+}) {
+  if (!isSupabaseConfigured || !profilId) return null
+  return invokeRitimSync('update-reward', {
+    profilId,
+    profileMod,
+    newRewardTotal: Math.max(0, Math.round(Number(newRewardTotal) || 0)),
   })
 }
 

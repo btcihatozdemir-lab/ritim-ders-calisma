@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
+  PENALTY_RULES,
   isExemptFromMinDuration,
+  isParentOnlyApprovalBlock,
   requiresDeskCheck,
   requiresScratchpadCheck,
   findReferenceBlockIndex,
@@ -109,6 +111,23 @@ describe('Son 5 Dakika Onay Kilidi ve Yatma Ebeveyn Onayı', () => {
       role: 'parent',
     })
     expect(parentView.canComplete).toBe(true)
+
+    // Öğrenci onaylanmış yatma görevini geri de alamaz
+    const studentCompleted = evaluateBlockAccess({
+      block: sleepBlock,
+      blockIndex: 0,
+      refIndex: 0,
+      nowMinutes: parseTimeToMinutes('22:30'),
+      isCompleted: true,
+      isParentApproved: true,
+      role: 'student',
+    })
+    expect(studentCompleted.status).toBe('completed')
+    expect(studentCompleted.canComplete).toBe(false)
+
+    // Başlığında uyku/yatma geçen bloklar da ebeveyn onayına tabidir, sessiz saat bloğu değildir
+    expect(isParentOnlyApprovalBlock({ category: 'other', title: 'Yatma Hazırlığı' })).toBe(true)
+    expect(isParentOnlyApprovalBlock({ category: 'quiet', isQuiet: true, title: 'Tam Sessizlik', detail: 'Küçük kardeş uyku saati' })).toBe(false)
   })
 
   it('yemek ve sessiz saat son 5 dk kuralından muaftır', () => {
@@ -138,6 +157,15 @@ describe('Ortak Aile Barı ve Seviye', () => {
     const below = computeFamilyGoalProgress({ xp7: 300, stars3: 20, xpTarget: 600, starsTarget: 40, thresholdPct: 80 })
     expect(below.combinedPct).toBe(50)
     expect(below.unlocked).toBe(false)
+
+    // Yeni varsayılan haftalık hedefler: 1200 XP / 80 Yıldız (%80 eşik)
+    const defaultMid = computeFamilyGoalProgress({ xp7: 600, stars3: 40 })
+    expect(defaultMid.combinedPct).toBe(50)
+    expect(defaultMid.unlocked).toBe(false)
+
+    const defaultUnlock = computeFamilyGoalProgress({ xp7: 960, stars3: 64 })
+    expect(defaultUnlock.combinedPct).toBe(80)
+    expect(defaultUnlock.unlocked).toBe(true)
   })
 
   it('7. sınıf XP değerini doğru seviyeye çevirir', () => {
@@ -154,5 +182,10 @@ describe('Trafik Işığı Özeti', () => {
     expect(computeTrafficLightDay({ completedCount: 5, totalCount: 6, bufferUsed: true }).status).toBe('yellow')
     expect(computeTrafficLightDay({ completedCount: 5, totalCount: 6, parentApprovedCount: 1 }).status).toBe('yellow')
     expect(computeTrafficLightDay({ completedCount: 1, totalCount: 6 }).status).toBe('red')
+  })
+
+  it('otomatik ceza puanları 7. sınıf ve 3. sınıf için tutarlıdır', () => {
+    expect(PENALTY_RULES.grade7).toEqual({ missedBlock: 5, missedRota: 10, failedBedtime: 10, unit: 'XP' })
+    expect(PENALTY_RULES.grade3).toEqual({ missedBlock: 1, missedRota: 2, failedBedtime: 2, unit: '⭐' })
   })
 })

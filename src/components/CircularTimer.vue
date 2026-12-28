@@ -87,7 +87,7 @@ const blockDataMode = computed(() => {
 const approveButtonLabel = computed(() => {
   if (props.isParentApproved) return 'Ebeveyn Onaylı ✓'
   if (props.isCompleted) return 'Tamamlandı ✓'
-  if (props.activeAccess?.status === 'locked_parent_only') return 'Ebeveyn Onaylar'
+  if (props.activeAccess?.status === 'locked_parent_only') return '🔒 Sadece Ebeveyn Onaylar'
   if (props.activeAccess?.status === 'locked_duration') {
     return props.activeAccess.label || 'Son 5 dk açılacak'
   }
@@ -127,7 +127,7 @@ function syncInlineFields() {
   idiom.value = props.draft?.atasozu_deyimler?.[0] ? { ...props.draft.atasozu_deyimler[0] } : { ifade: '', anlam: '' }
 }
 
-watch(() => props.blockInfo.active?.id, syncInlineFields, { immediate: true })
+watch(() => [props.blockInfo.active?.id, props.profileId], syncInlineFields, { immediate: true })
 
 function isSubjectDisabled(subject, currentIdx) {
   return questionRows.value.some((r, idx) => idx !== currentIdx && r.ders === subject)
@@ -516,7 +516,22 @@ function submitInlineReading() {
             </button>
           </div>
 
-          <!-- 3) Kilitliyken / Tamamlandıysa / Normal blokta / ROTA saatinde tek satır buton -->
+          <!-- 3) Sadece ebeveyn onaylı yatma görevi için salt okunur bilgi bandı -->
+          <div
+            v-else-if="activeAccess?.status === 'locked_parent_only' && !isCompleted && !isParentApproved"
+            class="w-full rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-extrabold border flex items-center justify-center gap-1.5 select-none"
+            :class="[
+              isQuiet
+                ? 'bg-indigo-900/70 text-indigo-200 border-indigo-400/30'
+                : theme === 'pastel'
+                  ? 'bg-violet-50 text-violet-800 border-violet-200'
+                  : 'bg-violet-500/15 text-violet-300 border-violet-400/35'
+            ]"
+          >
+            <span>🔒 Yatma görevi onayı sadece ebeveyne aittir</span>
+          </div>
+
+          <!-- 4) Kilitliyken / Tamamlandıysa / Normal blokta / ROTA saatinde tek satır buton -->
           <button
             v-else
             type="button"

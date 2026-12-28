@@ -462,6 +462,50 @@ alter table public.aile_durum
   check (donem_modu in ('okul', 'sinav', 'tatil'));
 
 -- ============================================================================
+-- FAZ 3.1: ÖĞRETMEN ÖDEVLERİ (Ebeveyn Girişi -> Öğrenci Kokpiti)
+-- ============================================================================
+create table if not exists public.odevler (
+  id uuid primary key default gen_random_uuid(),
+  profil_id uuid not null references public.profiller(id) on delete cascade,
+  ders text not null default 'Genel',
+  icerik text not null,
+  teslim_tarihi date not null default current_date,
+  tamamlandi boolean not null default false,
+  tamamlanma_at timestamptz,
+  olusturuldu_at timestamptz not null default now()
+);
+
+create index if not exists idx_odevler_profil_teslim on public.odevler(profil_id, teslim_tarihi);
+
+alter table public.odevler enable row level security;
+
+drop policy if exists "odevler_same_family" on public.odevler;
+create policy "odevler_same_family"
+  on public.odevler
+  for all
+  to authenticated
+  using (
+    exists (
+      select 1 from public.profiller p
+      where p.id = odevler.profil_id
+        and p.aile_id = public.current_aile_id()
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.profiller p
+      where p.id = odevler.profil_id
+        and p.aile_id = public.current_aile_id()
+    )
+  );
+
+do $$
+begin
+  alter publication supabase_realtime add table public.odevler;
+exception when duplicate_object then null;
+end $$;
+
+-- ============================================================================
 -- AÇIK YETKİ TANIMLARI (Data API / Edge Function için)
 -- Not: aileler tablosuna anon/authenticated erişimi KAPALIDIR; yalnızca service_role erişir.
 -- ============================================================================
@@ -475,7 +519,8 @@ grant select, insert, update, delete on
   public.gunluk_gorevler,
   public.gun_sonu_kayitlari,
   public.rota_koprusu,
-  public.gunluk_istisnalar
+  public.gunluk_istisnalar,
+  public.odevler
 to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 

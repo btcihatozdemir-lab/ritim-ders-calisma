@@ -3,6 +3,7 @@ import {
   parseTimeToMinutes,
   formatMinutesToTime,
   formatCountdown,
+  getWeekStartKey,
   isQuietWindow,
   isQuietWarningWindow,
   applyLittleOneBuffer,
@@ -23,6 +24,13 @@ describe('Saat yardımcıları', () => {
     expect(formatCountdown(0)).toBe('00:00')
     expect(formatCountdown(125)).toBe('02:05')
     expect(formatCountdown(3661)).toBe('01:01:01')
+  })
+
+  it('hafta başlangıcını (Pazartesi) doğru hesaplar ve her Pazartesi yeni anahtar üretir', () => {
+    expect(getWeekStartKey(new Date(2026, 11, 27))).toBe('2026-12-21') // Pazar -> önceki Pazartesi
+    expect(getWeekStartKey(new Date(2026, 11, 28))).toBe('2026-12-28') // Pazartesi -> yeni hafta!
+    expect(getWeekStartKey(new Date(2026, 11, 29))).toBe('2026-12-28') // Salı -> aynı hafta
+    expect(getWeekStartKey(new Date(2027, 0, 4))).toBe('2027-01-04')   // Sonraki Pazartesi -> sıfırlanır!
   })
 })
 

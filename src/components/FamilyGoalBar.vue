@@ -10,6 +10,8 @@ const props = defineProps({
   familyGoal: { type: Object, required: true },
   xp7: { type: Number, default: 0 },
   stars3: { type: Number, default: 0 },
+  weeklyXp7: { type: Number, default: null },
+  weeklyStars3: { type: Number, default: null },
   streak: { type: Number, default: 1 },
   badgeStats: { type: Object, default: () => ({ readingDays: 0, deskChecks: 0 }) },
   profileId: { type: String, default: 'grade7' },
@@ -18,11 +20,13 @@ const props = defineProps({
 })
 
 const isPastel = computed(() => props.theme === 'pastel' && !props.isQuiet)
+const displayWeeklyXp7 = computed(() => (props.weeklyXp7 !== null ? props.weeklyXp7 : props.xp7))
+const displayWeeklyStars3 = computed(() => (props.weeklyStars3 !== null ? props.weeklyStars3 : props.stars3))
 
 const progress = computed(() =>
   computeFamilyGoalProgress({
-    xp7: props.xp7,
-    stars3: props.stars3,
+    xp7: displayWeeklyXp7.value,
+    stars3: displayWeeklyStars3.value,
     xpTarget: props.familyGoal.xpTarget,
     starsTarget: props.familyGoal.starsTarget,
     thresholdPct: props.familyGoal.thresholdPct || 80,
@@ -54,7 +58,7 @@ const g3Badges = computed(() =>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <span class="text-[11px] font-bold uppercase tracking-wider opacity-70">
-          Hafta Sonu Ortak Aile Barı (Yarış Yok, Takım Var!)
+          Hafta Sonu Ortak Aile Barı (Her Pazartesi Sıfırlanır)
         </span>
         <h3 class="text-sm sm:text-base font-extrabold flex items-center gap-2">
           <span>{{ progress.unlocked ? '🎉' : '🤝' }}</span>
@@ -98,11 +102,11 @@ const g3Badges = computed(() =>
     <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-85 tabular-nums">
       <span class="flex items-center gap-1.5">
         <span class="w-2 h-2 rounded-full bg-sky-400 inline-block" />
-        7. Sınıf: <strong>+%{{ progress.g7ContributionPct }}</strong> <span class="opacity-70">({{ xp7 }}/{{ familyGoal.xpTarget }} XP)</span>
+        7. Sınıf: <strong>+%{{ progress.g7ContributionPct }}</strong> <span class="opacity-70">({{ displayWeeklyXp7 }}/{{ familyGoal.xpTarget }} XP)</span>
       </span>
       <span class="flex items-center gap-1.5">
         <span class="w-2 h-2 rounded-full bg-pink-400 inline-block" />
-        3. Sınıf: <strong>+%{{ progress.g3ContributionPct }}</strong> <span class="opacity-70">({{ stars3 }}/{{ familyGoal.starsTarget }} ⭐)</span>
+        3. Sınıf: <strong>+%{{ progress.g3ContributionPct }}</strong> <span class="opacity-70">({{ displayWeeklyStars3 }}/{{ familyGoal.starsTarget }} ⭐)</span>
       </span>
     </div>
 

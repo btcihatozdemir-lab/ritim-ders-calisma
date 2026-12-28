@@ -1,5 +1,20 @@
 import { parseTimeToMinutes } from './timeEngine.js'
 
+export const PENALTY_RULES = {
+  grade7: {
+    missedBlock: 5,
+    missedRota: 10,
+    failedBedtime: 10,
+    unit: 'XP',
+  },
+  grade3: {
+    missedBlock: 1,
+    missedRota: 2,
+    failedBedtime: 2,
+    unit: '⭐',
+  },
+}
+
 const EXEMPT_CATEGORIES = new Set(['meal', 'sleep', 'reward', 'rota', 'quiet'])
 
 /**
@@ -9,6 +24,7 @@ const EXEMPT_CATEGORIES = new Set(['meal', 'sleep', 'reward', 'rota', 'quiet'])
 export function isExemptFromMinDuration(block) {
   if (!block) return true
   if (block.isQuiet) return true
+  if (isParentOnlyApprovalBlock(block)) return true
   return EXEMPT_CATEGORIES.has(block.category)
 }
 
@@ -16,7 +32,10 @@ export function isExemptFromMinDuration(block) {
  * Yatma saati / uyku bloğu yalnızca ebeveyn tarafından onaylanır.
  */
 export function isParentOnlyApprovalBlock(block) {
-  return Boolean(block && block.category === 'sleep')
+  if (!block || block.isQuiet) return false
+  if (block.category === 'sleep') return true
+  const title = String(block.title || '').toLocaleLowerCase('tr-TR')
+  return title.includes('uyku') || title.includes('yatma')
 }
 
 /**
@@ -85,7 +104,8 @@ export function evaluateBlockAccess({
   role = 'student',
 }) {
   if (isCompleted || isParentApproved) {
-    return { status: 'completed', canComplete: true, elapsedPct: 100, minPct: 100, remainingMinutes: 0 }
+    const canToggle = !isParentOnlyApprovalBlock(block) || role === 'parent'
+    return { status: 'completed', canComplete: canToggle, elapsedPct: 100, minPct: 100, remainingMinutes: 0 }
   }
 
   // Yatma saati onayı yalnızca ebeveyne aittir!
@@ -93,7 +113,7 @@ export function evaluateBlockAccess({
     return {
       status: 'locked_parent_only',
       canComplete: false,
-      label: 'Yatma onayı ebeveyne aittir',
+      label: 'Yatma görevi onayı sadece ebeveyne aittir',
       elapsedPct: 0,
       minPct: 100,
       remainingMinutes: 0,
@@ -176,8 +196,8 @@ export function evaluateBlockAccess({
 export function computeFamilyGoalProgress({
   xp7 = 0,
   stars3 = 0,
-  xpTarget = 600,
-  starsTarget = 40,
+  xpTarget = 1200,
+  starsTarget = 80,
   thresholdPct = 80,
 } = {}) {
   const g7Ratio = Math.min(1, Math.max(0, Number(xp7) / Math.max(1, xpTarget)))

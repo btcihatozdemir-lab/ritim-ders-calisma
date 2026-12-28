@@ -210,6 +210,18 @@ export function getDateKey(date = new Date()) {
 }
 
 /**
+ * Verilen tarihin içinde bulunduğu haftanın Pazartesi tarihini ("YYYY-MM-DD") döndürür.
+ * Her Pazartesi 00:00'da yeni hafta başlar.
+ */
+export function getWeekStartKey(date = new Date()) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  const day = d.getDay() // 0=Pazar, 1=Pazartesi..6=Cumartesi
+  const diffToMonday = day === 0 ? -6 : 1 - day
+  d.setDate(d.getDate() + diffToMonday)
+  return getDateKey(d)
+}
+
+/**
  * Simülasyon ayarı açıksa sahte Date döndürür, yoksa gerçek zamanı.
  */
 export function getEffectiveNow(simulation) {

@@ -82,6 +82,16 @@ watch(
   }
 )
 
+watch(
+  () => props.initialEntry?.yatma_onaylari,
+  (next) => {
+    if (next && form.value?.yatma_onaylari) {
+      form.value.yatma_onaylari = { ...form.value.yatma_onaylari, ...next }
+    }
+  },
+  { deep: true }
+)
+
 const summary = computed(() => summarizeEndOfDaySubjects(form.value.ders_kayitlari, props.profileId))
 
 function shortSubjectName(name) {
@@ -203,31 +213,28 @@ async function handleSubmit() {
   }
 
   saving.value = true
-  try {
-    await emit('save', {
-      profileId: props.profileId,
-      entry: cloneEntry(form.value),
-      summary: summary.value,
-      onDone: (res) => {
-        saveNotice.value = 'Gün sonu kaydı başarıyla gönderildi!'
-        if (res?.rotaResult?.ok && !res?.rotaResult?.skipped) {
-          rotaStatus.value = 'success'
-          rotaNotice.value = res.rotaResult.message || 'ROTA’ya aktarıldı.'
-        } else if (res?.rotaResult?.error) {
-          rotaStatus.value = 'error'
-          rotaNotice.value = res.rotaResult.error
-        } else if (res?.rotaResult?.message) {
-          rotaStatus.value = res?.rotaResult?.ok ? 'success' : 'error'
-          rotaNotice.value = res.rotaResult.message
-        }
-        setTimeout(() => {
-          emit('close')
-        }, rotaStatus.value === 'error' ? 2800 : 1200)
-      },
-    })
-  } finally {
-    saving.value = false
-  }
+  emit('save', {
+    profileId: props.profileId,
+    entry: cloneEntry(form.value),
+    summary: summary.value,
+    onDone: (res) => {
+      saving.value = false
+      saveNotice.value = 'Gün sonu kaydı başarıyla gönderildi!'
+      if (res?.rotaResult?.ok && !res?.rotaResult?.skipped) {
+        rotaStatus.value = 'success'
+        rotaNotice.value = res.rotaResult.message || 'ROTA’ya aktarıldı.'
+      } else if (res?.rotaResult?.error) {
+        rotaStatus.value = 'error'
+        rotaNotice.value = res.rotaResult.error
+      } else if (res?.rotaResult?.message) {
+        rotaStatus.value = res?.rotaResult?.ok ? 'success' : 'error'
+        rotaNotice.value = res.rotaResult.message
+      }
+      setTimeout(() => {
+        emit('close')
+      }, rotaStatus.value === 'error' ? 2800 : 1200)
+    },
+  })
 }
 </script>
 
@@ -582,18 +589,18 @@ async function handleSubmit() {
               <span class="text-[11px] font-bold text-slate-300">Yatma Hazırlığı</span>
               <span class="text-[10px] font-semibold text-amber-300">Ebeveyn tarafından onaylanır</span>
             </div>
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div class="flex items-center gap-1.5 rounded-xl px-2.5 py-2 border text-[11px] font-semibold" style="background:#09100d;border-color:rgba(255,255,255,0.1);">
                 <span>{{ form.yatma_onaylari.el_yuz ? '✅' : '⏳' }}</span>
                 <span>El-yüz</span>
               </div>
               <div class="flex items-center gap-1.5 rounded-xl px-2.5 py-2 border text-[11px] font-semibold" style="background:#09100d;border-color:rgba(255,255,255,0.1);">
                 <span>{{ form.yatma_onaylari.dis ? '✅' : '⏳' }}</span>
-                <span>Diş</span>
+                <span>Diş fırçalama</span>
               </div>
               <div class="flex items-center gap-1.5 rounded-xl px-2.5 py-2 border text-[11px] font-semibold" style="background:#09100d;border-color:rgba(255,255,255,0.1);">
                 <span>{{ form.yatma_onaylari.canta_oda ? '✅' : '⏳' }}</span>
-                <span>Çanta/Oda</span>
+                <span>Oda temizliği & odası toplu mu</span>
               </div>
             </div>
           </div>

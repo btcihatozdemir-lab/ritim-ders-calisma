@@ -43,6 +43,13 @@ export const COMMON_RULES = {
   bufferAnchor: '18:30',
 }
 
+export const BEDTIME_CHECK_TEXT = 'Oda temizliği yapıldı mı, odası toplu mu?'
+
+export function buildBedtimeDetail(sleepTime, extra = '') {
+  const suffix = extra ? ` ${extra}` : ''
+  return `${BEDTIME_CHECK_TEXT} El-yüz, diş fırçalama, çanta kontrolü ve ${sleepTime} uyku.${suffix} (Yalnızca ebeveyn onaylar.)`
+}
+
 /**
  * 7. Sınıf LGS Kokpiti (Oğlum)
  */
@@ -59,7 +66,7 @@ const GRADE_7_SCHEDULE = {
       { id: 'g7-1-5', start: '20:00', end: '20:30', title: 'Sessiz Bireysel Çalışma', category: 'quiet', isQuiet: true, targetQuestions: 0, xp: 25, detail: 'Tam sessizlik: yanlış analizi, konu tekrarı veya not çıkarma.' },
       { id: 'g7-1-6', start: '21:15', end: '22:05', title: 'Kitap + Kelime + Atasözü', category: 'reading', targetQuestions: 0, xp: 35, detail: '30 syf kitap, 5 İng + 3 Tr kelime, 1 atasözü + 1 deyim.' },
       { id: 'g7-1-7', start: '22:05', end: '22:20', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, xp: 20, detail: 'Günlük hedef kontrolü, çanta ve yarının planı.' },
-      { id: 'g7-1-8', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: 'Ekranlar dışarıda, 22:30 uyku.' },
+      { id: 'g7-1-8', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: buildBedtimeDetail('22:30', 'Ekranlar dışarıda.') },
     ],
   },
   // Salı (En az 60 soru)
@@ -75,6 +82,7 @@ const GRADE_7_SCHEDULE = {
       { id: 'g7-2-6', start: '20:30', end: '21:00', title: '60 Soru (Kapanış)', category: 'questions', targetQuestions: 20, xp: 30, detail: 'Günlük 60 soru alt sınırını tamamla ve kontrol et.' },
       { id: 'g7-2-7', start: '21:15', end: '22:05', title: 'Kitap + Kelime + Atasözü', category: 'reading', targetQuestions: 0, xp: 35, detail: '30 syf kitap, 5 İng + 3 Tr kelime, 1 atasözü + 1 deyim.' },
       { id: 'g7-2-8', start: '22:05', end: '22:20', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, xp: 20, detail: 'Gün sonu değerlendirme ve 22:30 uyku hazırlığı.' },
+      { id: 'g7-2-9', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: buildBedtimeDetail('22:30', 'Ekranlar dışarıda.') },
     ],
   },
   // Çarşamba (En az 70 soru)
@@ -90,6 +98,7 @@ const GRADE_7_SCHEDULE = {
       { id: 'g7-3-6', start: '20:30', end: '21:00', title: '70 Soru (Tamamlama)', category: 'questions', targetQuestions: 25, xp: 30, detail: 'Kalan soruları bitir ve yanlışları işaretle.' },
       { id: 'g7-3-7', start: '21:15', end: '22:05', title: 'Kitap + Kelime + Atasözü', category: 'reading', targetQuestions: 0, xp: 35, detail: '30 syf kitap, 5 İng + 3 Tr kelime, 1 atasözü + 1 deyim.' },
       { id: 'g7-3-8', start: '22:05', end: '22:20', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, xp: 20, detail: 'Gün sonu değerlendirme ve 22:30 uyku.' },
+      { id: 'g7-3-9', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: buildBedtimeDetail('22:30', 'Ekranlar dışarıda.') },
     ],
   },
   // Perşembe (En az 100 soru)
@@ -104,6 +113,7 @@ const GRADE_7_SCHEDULE = {
       { id: 'g7-4-5', start: '20:00', end: '20:30', title: '15 dk Yazı/Not + Sessiz', category: 'quiet', isQuiet: true, targetQuestions: 0, xp: 25, detail: 'Tam sessizlik: 15 dk özet/not çıkarma + sessiz bireysel.' },
       { id: 'g7-4-6', start: '21:15', end: '22:05', title: 'Kitap + Kelime + Atasözü', category: 'reading', targetQuestions: 0, xp: 35, detail: '30 syf kitap, 5 İng + 3 Tr kelime, 1 atasözü + 1 deyim.' },
       { id: 'g7-4-7', start: '22:05', end: '22:20', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, xp: 20, detail: 'Gün sonu değerlendirme ve 22:30 uyku.' },
+      { id: 'g7-4-8', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: buildBedtimeDetail('22:30', 'Ekranlar dışarıda.') },
     ],
   },
   // Cuma (En az 60 soru)
@@ -118,6 +128,7 @@ const GRADE_7_SCHEDULE = {
       { id: 'g7-5-5', start: '20:30', end: '21:15', title: 'Kodlama / PS / Aile', category: 'reward', targetQuestions: 0, xp: 10, detail: 'Hafta içi emeğinin ödülü: serbest zaman!' },
       { id: 'g7-5-6', start: '21:15', end: '22:05', title: 'Kitap + Kelime + Atasözü', category: 'reading', targetQuestions: 0, xp: 35, detail: '30 syf kitap, 5 İng + 3 Tr kelime, 1 atasözü + 1 deyim.' },
       { id: 'g7-5-7', start: '22:05', end: '22:20', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, xp: 20, detail: 'Hafta içi özeti ve 22:30 uyku.' },
+      { id: 'g7-5-8', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: buildBedtimeDetail('22:30', 'Ekranlar dışarıda.') },
     ],
   },
   // Cumartesi (En az 110 soru)
@@ -133,6 +144,7 @@ const GRADE_7_SCHEDULE = {
       { id: 'g7-6-6', start: '20:00', end: '20:30', title: 'Tam Sessizlik', category: 'quiet', isQuiet: true, targetQuestions: 0, xp: 20, detail: 'Küçük kardeş uyku saati: sessiz dinlenme veya kitap.' },
       { id: 'g7-6-7', start: '21:15', end: '22:05', title: 'Kitap + Kelime + Atasözü', category: 'reading', targetQuestions: 0, xp: 35, detail: '30 syf kitap, 5 İng + 3 Tr kelime, 1 atasözü + 1 deyim.' },
       { id: 'g7-6-8', start: '22:05', end: '22:20', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, xp: 20, detail: 'Pazar denemesine hazırlık.' },
+      { id: 'g7-6-9', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: buildBedtimeDetail('22:30', 'Ekranlar dışarıda.') },
     ],
   },
   // Pazar (En az 120 soru)
@@ -147,6 +159,7 @@ const GRADE_7_SCHEDULE = {
       { id: 'g7-0-5', start: '20:00', end: '20:30', title: 'Tam Sessizlik • Çanta Kontrol', category: 'quiet', isQuiet: true, targetQuestions: 0, xp: 20, detail: 'Sessiz pencere: eksik kontrolü ve sakin hazırlık.' },
       { id: 'g7-0-6', start: '21:15', end: '22:05', title: 'Kitap + Kelime + Atasözü', category: 'reading', targetQuestions: 0, xp: 35, detail: '30 syf kitap, 5 İng + 3 Tr kelime, 1 atasözü + 1 deyim.' },
       { id: 'g7-0-7', start: '22:05', end: '22:20', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, xp: 20, detail: 'Haftalık soru sayısını kapat (620+ soru)!' },
+      { id: 'g7-0-8', start: '22:20', end: '22:30', title: 'Yatma Hazırlığı & Uyku', category: 'sleep', targetQuestions: 0, xp: 10, detail: buildBedtimeDetail('22:30', 'Ekranlar dışarıda.') },
     ],
   },
 }
@@ -165,7 +178,7 @@ const GRADE_3_SCHEDULE = {
       { id: 'g3-1-3', start: '19:15', end: '20:00', title: 'Ödev + 15 Soru + 15 Syf Kitap', category: 'questions', targetQuestions: 15, stars: 3, detail: '20 dk odak + hareketli mola! 5 sesli + 10 sessiz sayfa kitap.' },
       { id: 'g3-1-4', start: '20:00', end: '20:30', title: 'Tam Sessizlik • Defter', category: 'quiet', isQuiet: true, targetQuestions: 0, stars: 2, detail: 'Kelime/deyim defteri (3 İng + 2 Tr, 1 atasözü/deyim) + sessiz etkinlik.' },
       { id: 'g3-1-5', start: '20:30', end: '20:45', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, stars: 2, detail: 'Yıldızlarını say ve yarının çantasını hazırla.' },
-      { id: 'g3-1-6', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: '21:15 tatlı rüyalar!' },
+      { id: 'g3-1-6', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: buildBedtimeDetail('21:15') },
     ],
   },
   // Salı (En az 30 soru)
@@ -179,7 +192,7 @@ const GRADE_3_SCHEDULE = {
       { id: 'g3-2-4', start: '19:45', end: '20:00', title: '15 Syf Kitap', category: 'reading', targetQuestions: 0, stars: 2, detail: '5 sayfa sesli + 10 sayfa sessiz okuma.' },
       { id: 'g3-2-5', start: '20:00', end: '20:30', title: 'Tam Sessizlik • Defter', category: 'quiet', isQuiet: true, targetQuestions: 0, stars: 2, detail: 'Kelime/deyim defteri + sessiz etkinlik.' },
       { id: 'g3-2-6', start: '20:30', end: '20:45', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, stars: 2, detail: 'Bugünkü yıldızlarını kutla.' },
-      { id: 'g3-2-7', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: '21:15 uyku saati.' },
+      { id: 'g3-2-7', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: buildBedtimeDetail('21:15') },
     ],
   },
   // Çarşamba (Judo günü, en az 15 soru)
@@ -192,7 +205,7 @@ const GRADE_3_SCHEDULE = {
       { id: 'g3-3-3', start: '19:15', end: '20:00', title: 'Ödev + 15 Soru + 15 Syf Kitap', category: 'questions', targetQuestions: 15, stars: 3, detail: '5 sesli + 10 sessiz kitap ile birlikte tamamla.' },
       { id: 'g3-3-4', start: '20:00', end: '20:30', title: 'Tam Sessizlik • Defter', category: 'quiet', isQuiet: true, targetQuestions: 0, stars: 2, detail: 'Kelime/deyim defteri + sessiz etkinlik.' },
       { id: 'g3-3-5', start: '20:30', end: '20:45', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, stars: 2, detail: 'Yıldız kontrolü ve çanta.' },
-      { id: 'g3-3-6', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: '21:15 uyku saati.' },
+      { id: 'g3-3-6', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: buildBedtimeDetail('21:15') },
     ],
   },
   // Perşembe (En az 30 soru)
@@ -205,7 +218,7 @@ const GRADE_3_SCHEDULE = {
       { id: 'g3-4-3', start: '19:15', end: '20:00', title: '15 Syf Kitap + Zeka Oyunu', category: 'reading', targetQuestions: 0, stars: 2, detail: '5 sesli + 10 sessiz kitap ve zeka oyunu.' },
       { id: 'g3-4-4', start: '20:00', end: '20:30', title: 'Tam Sessizlik • Defter', category: 'quiet', isQuiet: true, targetQuestions: 0, stars: 2, detail: 'Kelime/deyim defteri ve sessiz oyun.' },
       { id: 'g3-4-5', start: '20:30', end: '20:45', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, stars: 2, detail: 'Gün sonu yıldız sayımı.' },
-      { id: 'g3-4-6', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: '21:15 uyku saati.' },
+      { id: 'g3-4-6', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: buildBedtimeDetail('21:15') },
     ],
   },
   // Cuma (Judo günü, en az 15 soru, 20:35-21:20 ekran)
@@ -219,7 +232,7 @@ const GRADE_3_SCHEDULE = {
       { id: 'g3-5-4', start: '20:00', end: '20:30', title: 'Tam Sessizlik • Defter', category: 'quiet', isQuiet: true, targetQuestions: 0, stars: 2, detail: 'Kelime/deyim defteri + sessiz etkinlik.' },
       { id: 'g3-5-5', start: '20:30', end: '20:35', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, stars: 2, detail: 'Hafta içi yıldızlarını topla!' },
       { id: 'g3-5-6', start: '20:35', end: '21:20', title: '45 dk Ekran Ödülü', category: 'reward', targetQuestions: 0, stars: 1, detail: 'Cuma akşamı 45 dk ekran saati.' },
-      { id: 'g3-5-7', start: '21:20', end: '21:40', title: 'Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: 'İyi geceler!' },
+      { id: 'g3-5-7', start: '21:20', end: '21:40', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: buildBedtimeDetail('21:40') },
     ],
   },
   // Cumartesi (En az 25 soru, 21:30 uyku)
@@ -233,7 +246,7 @@ const GRADE_3_SCHEDULE = {
       { id: 'g3-6-4', start: '19:15', end: '20:00', title: 'Oyun & Serbest Zaman', category: 'reward', targetQuestions: 0, stars: 1, detail: 'Sessiz saat öncesi serbest zaman.' },
       { id: 'g3-6-5', start: '20:00', end: '20:30', title: 'Tam Sessizlik', category: 'quiet', isQuiet: true, targetQuestions: 0, stars: 2, detail: 'Kelime/deyim veya sessiz etkinlik.' },
       { id: 'g3-6-6', start: '20:30', end: '20:45', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, stars: 2, detail: 'Yıldızlarını say.' },
-      { id: 'g3-6-7', start: '20:45', end: '21:30', title: 'Rahatlama → 21:30 Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: 'Cumartesi 21:30 uyku saati.' },
+      { id: 'g3-6-7', start: '20:45', end: '21:30', title: 'Oda / Rahatlama → 21:30 Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: buildBedtimeDetail('21:30') },
     ],
   },
   // Pazar (En az 30 soru, 21:15 uyku)
@@ -247,7 +260,7 @@ const GRADE_3_SCHEDULE = {
       { id: 'g3-0-4', start: '19:30', end: '20:00', title: '15 Syf Kitap', category: 'reading', targetQuestions: 0, stars: 2, detail: '5 sayfa sesli + 10 sayfa sessiz kitap.' },
       { id: 'g3-0-5', start: '20:00', end: '20:30', title: 'Tam Sessizlik', category: 'quiet', isQuiet: true, targetQuestions: 0, stars: 2, detail: 'Kelime/deyim defteri + sessiz etkinlik.' },
       { id: 'g3-0-6', start: '20:30', end: '20:45', title: 'Gün Sonu ROTA', category: 'rota', targetQuestions: 0, stars: 2, detail: 'Haftalık 160 soru hedefini kutla!' },
-      { id: 'g3-0-7', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: '21:15 uyku saati.' },
+      { id: 'g3-0-7', start: '20:45', end: '21:15', title: 'Oda / Diş / El-Yüz → Uyku', category: 'sleep', targetQuestions: 0, stars: 1, detail: buildBedtimeDetail('21:15') },
     ],
   },
 }
