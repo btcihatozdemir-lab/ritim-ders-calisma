@@ -8,6 +8,10 @@ import {
   validateEndOfDayEntry,
   END_OF_DAY_TIMES,
 } from '../utils/endOfDayLogic.js'
+import {
+  sanitizeDigits,
+  blockNonDigitKeydown,
+} from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
 
 const props = defineProps({
@@ -28,9 +32,17 @@ const SUBJECT_DOT_COLORS = {
   'Matematik': '#1e4d3a',
   'Fen Bilimleri': '#21596f',
   'Fen': '#21596f',
+  'Fizik': '#0284c7',
+  'Kimya': '#7c3aed',
+  'Biyoloji': '#16a34a',
   'İnkılap Tarihi': '#6d5424',
   'İnkılap': '#6d5424',
   'Hayat Bilgisi': '#6d5424',
+  'Hayat (Sosyal) Bilgisi': '#6d5424',
+  'Sosyal Bilgiler': '#6d5424',
+  'Tarih': '#b45309',
+  'Coğrafya': '#0f766e',
+  'Felsefe': '#4f46e5',
   'Din Kültürü': '#5a4874',
   'Din': '#5a4874',
   'İngilizce': '#3c5c49',
@@ -97,6 +109,8 @@ const summary = computed(() => summarizeEndOfDaySubjects(form.value.ders_kayitla
 function shortSubjectName(name) {
   if (name === 'Fen Bilimleri') return 'Fen'
   if (name === 'İnkılap Tarihi') return 'İnkılap'
+  if (name === 'Hayat (Sosyal) Bilgisi') return 'Hayat/Sosyal'
+  if (name === 'Sosyal Bilgiler') return 'Sosyal'
   if (name === 'Din Kültürü') return 'Din'
   return name
 }
@@ -108,6 +122,15 @@ function syncNet(row) {
     row.cozulen = d + y
   }
   row.net = calculateNet(d, y, props.profileId)
+}
+
+function onNumberFieldInput(target, field, event, after) {
+  const clean = sanitizeDigits(event?.target?.value)
+  if (event?.target && event.target.value !== clean) {
+    event.target.value = clean
+  }
+  target[field] = clean === '' ? 0 : Number(clean)
+  if (after) after()
 }
 
 function addRow(listKey) {
@@ -230,9 +253,11 @@ async function handleSubmit() {
         rotaStatus.value = res?.rotaResult?.ok ? 'success' : 'error'
         rotaNotice.value = res.rotaResult.message
       }
-      setTimeout(() => {
-        emit('close')
-      }, rotaStatus.value === 'error' ? 2800 : 1200)
+      if (rotaStatus.value !== 'error') {
+        setTimeout(() => {
+          emit('close')
+        }, 1200)
+      }
     },
   })
 }
@@ -381,9 +406,9 @@ async function handleSubmit() {
                 class="grid grid-cols-4 gap-2 items-center text-xs"
               >
                 <span class="font-semibold text-slate-200 truncate">{{ shortSubjectName(row.ders) }}</span>
-                <input v-model.number="row.cozulen" type="number" min="0" placeholder="Soru" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
-                <input v-model.number="row.dogru" type="number" min="0" placeholder="Doğru" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
-                <input v-model.number="row.yanlis" type="number" min="0" placeholder="Yanlış" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
+                <input :value="row.cozulen" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Soru" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'cozulen', $event)" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
+                <input :value="row.dogru" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Doğru" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'dogru', $event)" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
+                <input :value="row.yanlis" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Yanlış" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'yanlis', $event)" class="rounded-lg px-2 py-1 text-center text-white tabular-nums border" style="background:#0a120f;border-color:rgba(255,255,255,0.16);" />
               </div>
             </div>
 
@@ -445,13 +470,13 @@ async function handleSubmit() {
                   <span class="truncate">{{ shortSubjectName(row.ders) }}</span>
                 </div>
                 <div class="col-span-2">
-                  <input v-model.number="row.cozulen" type="number" min="0" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                  <input :value="row.cozulen" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'cozulen', $event)" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
                 </div>
                 <div class="col-span-2">
-                  <input v-model.number="row.dogru" type="number" min="0" @input="syncNet(row)" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                  <input :value="row.dogru" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'dogru', $event, () => syncNet(row))" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
                 </div>
                 <div class="col-span-2">
-                  <input v-model.number="row.yanlis" type="number" min="0" @input="syncNet(row)" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                  <input :value="row.yanlis" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'yanlis', $event, () => syncNet(row))" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
                 </div>
                 <div class="col-span-1 text-right text-xs font-extrabold text-emerald-300 tabular-nums">
                   {{ row.net }}
@@ -476,9 +501,13 @@ async function handleSubmit() {
           <div class="space-y-2">
             <label class="block text-sm font-semibold text-slate-200">Kaç sayfa kitap okudun?</label>
             <input
-              v-model.number="form.kitap_sayfa"
-              type="number"
-              min="0"
+              :value="form.kitap_sayfa"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              autocomplete="off"
+              @keydown="blockNonDigitKeydown"
+              @input="onNumberFieldInput(form, 'kitap_sayfa', $event)"
               class="w-full rounded-xl px-4 py-2.5 text-sm text-white tabular-nums border outline-none focus:border-emerald-400"
               style="background:#0d1613;border-color:rgba(255,255,255,0.14);"
             />
@@ -615,10 +644,18 @@ async function handleSubmit() {
         </div>
         <div
           v-if="rotaNotice"
-          class="rounded-2xl px-4 py-2.5 text-xs font-bold border"
+          class="rounded-2xl px-4 py-2.5 text-xs font-bold border space-y-2"
           :class="rotaStatus === 'success' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' : 'bg-rose-500/20 text-rose-200 border-rose-400/45'"
         >
-          {{ rotaStatus === 'success' ? 'ROTA: SUCCESS ✓' : 'ROTA: ERROR ✕' }} — {{ rotaNotice }}
+          <p>{{ rotaStatus === 'success' ? 'ROTA: SUCCESS ✓' : 'ROTA: ERROR ✕' }} — {{ rotaNotice }}</p>
+          <button
+            v-if="rotaStatus === 'error'"
+            type="button"
+            @click="emit('close')"
+            class="rounded-xl px-3 py-1.5 text-[11px] font-extrabold bg-rose-500/30 hover:bg-rose-500/45 text-white border border-rose-300/40 cursor-pointer"
+          >
+            Anladım, Kapat
+          </button>
         </div>
 
         <!-- Kaydet Butonu -->

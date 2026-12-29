@@ -9,6 +9,8 @@ import {
   extractFirstValidRotaEntries,
   mergeRotaDayPayload,
   mergeRotaNativeDayPayload,
+  ROTA_SUBJECTS_BY_LEVEL,
+  getSubjectsForGrade,
 } from '../src/utils/endOfDayLogic.js'
 import { syncEndOfDayToRota } from '../src/services/rotaBridgeService.js'
 
@@ -64,6 +66,13 @@ describe('Gün Sonu Net Hesaplaması ve Konu Tekrarı Uyarıları', () => {
 
     const withExam = { ...empty, denemeler: [{ id: 'd1', toplamSoru: 90 }] }
     expect(validateEndOfDayEntry(withExam).ok).toBe(true)
+
+    const missingDogruYanlis = {
+      ...empty,
+      ders_kayitlari: [{ ders: 'Hayat Bilgisi', cozulen: 30, dogru: 0, yanlis: 0, net: 0 }],
+    }
+    expect(validateEndOfDayEntry(missingDogruYanlis).ok).toBe(false)
+    expect(validateEndOfDayEntry(missingDogruYanlis).error).toContain('doğru ve yanlış')
   })
 })
 
@@ -145,6 +154,45 @@ describe('ROTA Köprüsü: Oku-Birleştir-Yaz Mantığı', () => {
     // Boş İngilizce/Deyim mevcut alanları kirletmez
     expect('IngilizceKelime' in merged).toBe(false)
     expect('Deyim' in merged).toBe(false)
+  })
+
+  it('ilk/orta/lise kademe derslerini doğru döner ve ROTA alan kodlarına eksiksiz eşler', () => {
+    expect(getSubjectsForGrade(3)).toEqual(ROTA_SUBJECTS_BY_LEVEL.ilkokul)
+    expect(getSubjectsForGrade(7)).toEqual(ROTA_SUBJECTS_BY_LEVEL.ortaokul)
+    expect(getSubjectsForGrade(11)).toEqual(ROTA_SUBJECTS_BY_LEVEL.lise)
+
+    const ilkokulPayload = mergeRotaNativeDayPayload({}, {
+      ders_kayitlari: [
+        { ders: 'Hayat Bilgisi', cozulen: 30, dogru: 28, yanlis: 2 },
+      ],
+    })
+    expect(ilkokulPayload.inkilap_soru).toBe(30)
+    expect(ilkokulPayload.inkilap_dogru).toBe(28)
+    expect(ilkokulPayload.inkilap_yanlis).toBe(2)
+
+    const ortaokulPayload = mergeRotaNativeDayPayload({}, {
+      ders_kayitlari: [
+        { ders: 'Sosyal Bilgiler', cozulen: 15, dogru: 13, yanlis: 2 },
+      ],
+    })
+    expect(ortaokulPayload.inkilap_soru).toBe(15)
+
+    const lisePayload = mergeRotaNativeDayPayload({}, {
+      ders_kayitlari: [
+        { ders: 'Fizik', cozulen: 20, dogru: 18, yanlis: 2 },
+        { ders: 'Kimya', cozulen: 15, dogru: 14, yanlis: 1 },
+        { ders: 'Biyoloji', cozulen: 10, dogru: 9, yanlis: 1 },
+        { ders: 'Tarih', cozulen: 12, dogru: 10, yanlis: 2 },
+        { ders: 'Coğrafya', cozulen: 8, dogru: 7, yanlis: 1 },
+        { ders: 'Felsefe', cozulen: 6, dogru: 6, yanlis: 0 },
+      ],
+    })
+    expect(lisePayload.fizik_soru).toBe(20)
+    expect(lisePayload.kimya_soru).toBe(15)
+    expect(lisePayload.biyoloji_soru).toBe(10)
+    expect(lisePayload.tarih_soru).toBe(12)
+    expect(lisePayload.cografya_soru).toBe(8)
+    expect(lisePayload.felsefe_soru).toBe(6)
   })
 
   it('rota_bagli=false ise ROTA servisi hiçbir aktarım yapmadan atlar', async () => {

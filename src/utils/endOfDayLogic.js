@@ -1,8 +1,30 @@
 import { parseTimeToMinutes } from './timeEngine.js'
 
+export const ROTA_SUBJECTS_BY_LEVEL = {
+  ilkokul: ['Türkçe', 'Matematik', 'Fen Bilimleri', 'Hayat (Sosyal) Bilgisi', 'Din Kültürü', 'İngilizce'],
+  ortaokul: ['Türkçe', 'Matematik', 'Fen Bilimleri', 'Sosyal Bilgiler', 'Din Kültürü', 'İngilizce'],
+  lise: ['Türkçe', 'Matematik', 'Fizik', 'Kimya', 'Biyoloji', 'Tarih', 'Coğrafya', 'Felsefe', 'Din Kültürü', 'İngilizce'],
+}
+
+export function getSubjectsForGrade(gradeOrProfileId) {
+  if (gradeOrProfileId === 'grade3' || gradeOrProfileId === 'ilkokul') return ROTA_SUBJECTS_BY_LEVEL.ilkokul
+  if (gradeOrProfileId === 'grade7' || gradeOrProfileId === 'ortaokul') return ROTA_SUBJECTS_BY_LEVEL.ortaokul
+  if (gradeOrProfileId === 'lise') return ROTA_SUBJECTS_BY_LEVEL.lise
+  const num = Number(gradeOrProfileId)
+  if (Number.isFinite(num)) {
+    if (num >= 1 && num <= 4) return ROTA_SUBJECTS_BY_LEVEL.ilkokul
+    if (num >= 5 && num <= 8) return ROTA_SUBJECTS_BY_LEVEL.ortaokul
+    if (num >= 9 && num <= 12) return ROTA_SUBJECTS_BY_LEVEL.lise
+  }
+  return ROTA_SUBJECTS_BY_LEVEL.ortaokul
+}
+
 export const DEFAULT_SUBJECTS = {
-  grade7: ['Türkçe', 'Matematik', 'Fen Bilimleri', 'İnkılap Tarihi', 'Din Kültürü', 'İngilizce'],
-  grade3: ['Türkçe', 'Matematik', 'Hayat Bilgisi', 'Fen Bilimleri', 'İngilizce'],
+  grade7: ROTA_SUBJECTS_BY_LEVEL.ortaokul,
+  grade3: ROTA_SUBJECTS_BY_LEVEL.ilkokul,
+  ilkokul: ROTA_SUBJECTS_BY_LEVEL.ilkokul,
+  ortaokul: ROTA_SUBJECTS_BY_LEVEL.ortaokul,
+  lise: ROTA_SUBJECTS_BY_LEVEL.lise,
 }
 
 export const END_OF_DAY_TIMES = {
@@ -177,6 +199,19 @@ export function validateEndOfDayEntry(entry, summary = null) {
       error: 'Boş gönderim yapılamaz! En azından soru sayısı, deneme, okunan sayfa veya kelime/deyim girmelisin.',
     }
   }
+
+  for (const row of entry?.ders_kayitlari || []) {
+    const cozulen = Math.max(0, Number(row?.cozulen) || 0)
+    const dogru = Math.max(0, Number(row?.dogru) || 0)
+    const yanlis = Math.max(0, Number(row?.yanlis) || 0)
+    if (cozulen > 0 && dogru === 0 && yanlis === 0) {
+      return {
+        ok: false,
+        error: `${row.ders}: ${cozulen} soru için doğru ve yanlış sayısını girmedin, kontrol eder misin?`,
+      }
+    }
+  }
+
   return { ok: true, error: '' }
 }
 
@@ -255,15 +290,25 @@ export function mergeRotaDayPayload(existingPayload, entry, profileId = 'grade7'
   }
 }
 
-const SUBJECT_NAME_TO_ROTA_CODE = {
+export const SUBJECT_NAME_TO_ROTA_CODE = {
   'türkçe': 'turkce',
   'turkce': 'turkce',
   'matematik': 'matematik',
   'fen': 'fen',
   'fen bilimleri': 'fen',
+  'fizik': 'fizik',
+  'kimya': 'kimya',
+  'biyoloji': 'biyoloji',
   'inkılap': 'inkilap',
   'inkilap': 'inkilap',
   'inkılap tarihi': 'inkilap',
+  'hayat bilgisi': 'inkilap',
+  'hayat (sosyal) bilgisi': 'inkilap',
+  'sosyal bilgiler': 'inkilap',
+  'tarih': 'tarih',
+  'coğrafya': 'cografya',
+  'cografya': 'cografya',
+  'felsefe': 'felsefe',
   'din': 'din',
   'din kültürü': 'din',
   'ingilizce': 'ingilizce',

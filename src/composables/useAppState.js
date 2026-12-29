@@ -970,6 +970,12 @@ export function useAppState() {
         if (rotaResult?.ok && !rotaResult?.skipped) {
           saved.rota_aktarildi = true
           saved.rota_aktarim_at = rotaResult.syncedAt || new Date().toISOString()
+        } else if (rotaResult?.reason === 'auth_expired' || rotaResult?.reason === 'missing_token') {
+          state.rotaBridge[profileId] = {
+            ...state.rotaBridge[profileId],
+            rotaBagli: true,
+            tokenReady: false,
+          }
         }
         lastSyncAt.value = new Date().toISOString()
       } catch (err) {
@@ -1096,6 +1102,12 @@ export function useAppState() {
       if (endOfDaySyncStatus[profileId]) {
         endOfDaySyncStatus[profileId].rotaAktarildi = true
         endOfDaySyncStatus[profileId].rotaAktarimAt = res.rotaResult.syncedAt || new Date().toISOString()
+      }
+    } else if (res?.rotaResult?.reason === 'auth_expired' || res?.rotaResult?.reason === 'missing_token') {
+      state.rotaBridge[profileId] = {
+        ...state.rotaBridge[profileId],
+        rotaBagli: true,
+        tokenReady: false,
       }
     }
     return res

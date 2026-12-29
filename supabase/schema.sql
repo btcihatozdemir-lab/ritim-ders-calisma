@@ -534,3 +534,10 @@ grant usage, select on all sequences in schema public to authenticated;
 -- insert into public.profiller (aile_id, ad, sinif, mod) values
 --   ('<AILE_ID>', 'Oğlum', 7, 'lgs'),
 --   ('<AILE_ID>', 'Kızım', 3, 'ilkokul');
+
+-- ROTA köprü token yenileme (refresh token) alanları
+alter table public.profiller
+  add column if not exists rota_bridge_token text,
+  add column if not exists rota_bridge_refresh_token text,
+  add column if not exists rota_token_expires_at timestamptz,
+  add column if not exists rota_bridge_paired_at timestamptz;

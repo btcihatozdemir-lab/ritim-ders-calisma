@@ -4,6 +4,19 @@ import { buildAiSchedulePrompt, parseAndValidateAiSchedule, gunNoToJsDay } from 
 import { DAY_SHORT_NAMES } from '../data/seedSchedule.js'
 import { aiEdgeFunctionEnabled } from '../services/supabaseClient.js'
 import { requestAiScheduleFromEdge } from '../services/syncService.js'
+import { sanitizeDigits, blockNonDigitKeydown } from '../utils/dailyRotaDraft.js'
+
+function onNumericFormInput(field, event, max = Infinity) {
+  const clean = sanitizeDigits(event?.target?.value)
+  if (event?.target && event.target.value !== clean) {
+    event.target.value = clean
+  }
+  const num = clean === '' ? 0 : Math.min(max, Number(clean))
+  form.value[field] = num
+  if (event?.target && clean !== '' && Number(clean) > max) {
+    event.target.value = String(num)
+  }
+}
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -105,7 +118,16 @@ function handleImport() {
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <label class="block">
           <span class="text-[11px] font-semibold text-slate-600">Sınıf</span>
-          <input v-model.number="form.sinif" type="number" min="1" max="12" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs" />
+          <input
+            :value="form.sinif"
+            type="text"
+            inputmode="numeric"
+            pattern="[0-9]*"
+            autocomplete="off"
+            @keydown="blockNonDigitKeydown"
+            @input="onNumericFormInput('sinif', $event, 12)"
+            class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+          />
         </label>
         <label class="block">
           <span class="text-[11px] font-semibold text-slate-600">Mod</span>
@@ -120,7 +142,16 @@ function handleImport() {
         </label>
         <label class="block">
           <span class="text-[11px] font-semibold text-slate-600">Günlük Soru</span>
-          <input v-model.number="form.gunlukSoruHedefi" type="number" min="0" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs tabular-nums" />
+          <input
+            :value="form.gunlukSoruHedefi"
+            type="text"
+            inputmode="numeric"
+            pattern="[0-9]*"
+            autocomplete="off"
+            @keydown="blockNonDigitKeydown"
+            @input="onNumericFormInput('gunlukSoruHedefi', $event)"
+            class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs tabular-nums"
+          />
         </label>
       </div>
 

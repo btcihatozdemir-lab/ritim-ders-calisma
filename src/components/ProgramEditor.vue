@@ -1,7 +1,20 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { DAY_ORDER, DAY_SHORT_NAMES, DAY_NAMES } from '../data/seedSchedule.js'
+import { sanitizeDigits, blockNonDigitKeydown } from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
+
+function onTargetQuestionsInput(event) {
+  const clean = sanitizeDigits(event?.target?.value)
+  if (event?.target && event.target.value !== clean) {
+    event.target.value = clean
+  }
+  const num = clean === '' ? 0 : Math.min(500, Number(clean))
+  form.value.targetQuestions = num
+  if (event?.target && clean !== '' && Number(clean) > 500) {
+    event.target.value = String(num)
+  }
+}
 
 const props = defineProps({
   selectedProfile: { type: String, required: true },
@@ -264,7 +277,16 @@ async function onLoadSeed() {
         </label>
         <label class="block">
           <span class="text-[11px] font-semibold text-slate-600">Soru Hedefi</span>
-          <input v-model.number="form.targetQuestions" type="number" min="0" max="500" class="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white tabular-nums" />
+          <input
+            :value="form.targetQuestions"
+            type="text"
+            inputmode="numeric"
+            pattern="[0-9]*"
+            autocomplete="off"
+            @keydown="blockNonDigitKeydown"
+            @input="onTargetQuestionsInput($event)"
+            class="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white tabular-nums"
+          />
         </label>
       </div>
 

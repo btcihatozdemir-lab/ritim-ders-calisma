@@ -2,7 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import { formatCountdown } from '../utils/timeEngine.js'
 import { DEFAULT_SUBJECTS, calculateNet } from '../utils/endOfDayLogic.js'
-import { validateSlotQuestionRows } from '../utils/dailyRotaDraft.js'
+import {
+  validateSlotQuestionRows,
+  sanitizeDigits,
+  blockNonDigitKeydown,
+} from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
 
 const props = defineProps({
@@ -159,6 +163,22 @@ function rowBos(row) {
 
 function rowNet(row) {
   return calculateNet(Number(row.dogru) || 0, Number(row.yanlis) || 0, props.profileId)
+}
+
+function onRowDigitInput(row, field, event) {
+  const clean = sanitizeDigits(event?.target?.value)
+  if (event?.target && event.target.value !== clean) {
+    event.target.value = clean
+  }
+  row[field] = clean
+}
+
+function onBookPagesInput(event) {
+  const clean = sanitizeDigits(event?.target?.value)
+  if (event?.target && event.target.value !== clean) {
+    event.target.value = clean
+  }
+  bookPages.value = clean
 }
 
 function submitInlineQuestions() {
@@ -352,11 +372,14 @@ function submitInlineReading() {
               <div class="sm:col-span-2">
                 <label class="block text-[9px] font-bold opacity-70 mb-0.5">Soru</label>
                 <input
-                  v-model="row.cozulen"
-                  type="number"
-                  min="0"
+                  :value="row.cozulen"
+                  type="text"
                   inputmode="numeric"
+                  pattern="[0-9]*"
+                  autocomplete="off"
                   placeholder="0"
+                  @keydown="blockNonDigitKeydown"
+                  @input="onRowDigitInput(row, 'cozulen', $event)"
                   class="w-full rounded-lg px-2 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
                   :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
                 />
@@ -364,11 +387,14 @@ function submitInlineReading() {
               <div class="sm:col-span-2">
                 <label class="block text-[9px] font-bold opacity-70 mb-0.5">Doğru</label>
                 <input
-                  v-model="row.dogru"
-                  type="number"
-                  min="0"
+                  :value="row.dogru"
+                  type="text"
                   inputmode="numeric"
+                  pattern="[0-9]*"
+                  autocomplete="off"
                   placeholder="0"
+                  @keydown="blockNonDigitKeydown"
+                  @input="onRowDigitInput(row, 'dogru', $event)"
                   class="w-full rounded-lg px-2 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
                   :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
                 />
@@ -376,11 +402,14 @@ function submitInlineReading() {
               <div class="sm:col-span-2">
                 <label class="block text-[9px] font-bold opacity-70 mb-0.5">Yanlış</label>
                 <input
-                  v-model="row.yanlis"
-                  type="number"
-                  min="0"
+                  :value="row.yanlis"
+                  type="text"
                   inputmode="numeric"
+                  pattern="[0-9]*"
+                  autocomplete="off"
                   placeholder="0"
+                  @keydown="blockNonDigitKeydown"
+                  @input="onRowDigitInput(row, 'yanlis', $event)"
                   class="w-full rounded-lg px-2 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
                   :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
                 />
@@ -438,11 +467,14 @@ function submitInlineReading() {
                 :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
               />
               <input
-                v-model="bookPages"
-                type="number"
-                min="0"
+                :value="bookPages"
+                type="text"
                 inputmode="numeric"
+                pattern="[0-9]*"
+                autocomplete="off"
                 placeholder="Sayfa"
+                @keydown="blockNonDigitKeydown"
+                @input="onBookPagesInput($event)"
                 class="rounded-lg px-2.5 py-1.5 text-[11px] font-bold tabular-nums border outline-none"
                 :class="theme === 'pastel' && !isQuiet ? 'bg-white border-pink-200 text-rose-950' : 'bg-slate-900 border-slate-600 text-slate-100'"
               />

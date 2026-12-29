@@ -15,9 +15,19 @@ const SUBJECT_NAME_TO_ROTA_CODE: Record<string, string> = {
   'matematik': 'matematik',
   'fen': 'fen',
   'fen bilimleri': 'fen',
+  'fizik': 'fizik',
+  'kimya': 'kimya',
+  'biyoloji': 'biyoloji',
   'inkılap': 'inkilap',
   'inkilap': 'inkilap',
   'inkılap tarihi': 'inkilap',
+  'hayat bilgisi': 'inkilap',
+  'hayat (sosyal) bilgisi': 'inkilap',
+  'sosyal bilgiler': 'inkilap',
+  'tarih': 'tarih',
+  'coğrafya': 'cografya',
+  'cografya': 'cografya',
+  'felsefe': 'felsefe',
   'din': 'din',
   'din kültürü': 'din',
   'ingilizce': 'ingilizce',
@@ -112,6 +122,167 @@ function mergeRotaNativeDayPayload(
   return base
 }
 
+function extractRotaTokens(data: Record<string, unknown> | null | undefined) {
+  const token = String(data?.token || data?.kopruJeton || data?.accessToken || '').trim() || null
+  const refreshToken = String(data?.refreshToken || data?.yenilemeJeton || data?.refresh_token || '').trim() || null
+  const rawExp = data?.expiresAt || data?.bitisAt || data?.expires_at || null
+  const parsedExp = rawExp ? Date.parse(String(rawExp)) : NaN
+  const expiresAt = Number.isFinite(parsedExp) ? new Date(parsedExp).toISOString() : null
+  return { token, refreshToken, expiresAt }
+}
+
+function isTokenNearExpiry(expiresAt: string | null | undefined): boolean {
+  if (!expiresAt) return false
+  const ms = Date.parse(expiresAt)
+  if (!Number.isFinite(ms)) return false
+  return ms <= Date.now() + 5 * 60 * 1000
+}
+
+async function clearRotaTokens(admin: any, profilId: string, aileId: string) {
+  await admin
+    .from('profiller')
+    .update({
+      rota_bridge_token: null,
+      rota_bridge_refresh_token: null,
+      rota_token_expires_at: null,
+    })
+    .eq('id', profilId)
+    .eq('aile_id', aileId)
+}
+
+async function refreshRotaBridgeToken(
+  admin: any,
+  profil: {
+    id: string
+    rota_bridge_refresh_token?: string | null
+  },
+  aileId: string,
+) {
+  const currentRefresh = String(profil?.rota_bridge_refresh_token || '').trim()
+  if (!currentRefresh) {
+    return {
+      ok: false,
+      reason: 'auth_expired',
+      error: 'ROTA oturum süresi dolmuş (HTTP 401). Ebeveyn panelinden 6 haneli kod ile yeniden bağlayın.',
+    }
+  }
+
+  let res: Response
+  try {
+    res = await fetch(`${ROTA_API_BASE}/kopru/yenile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: currentRefresh }),
+    })
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'refresh_failed',
+      error: err instanceof Error ? err.message : 'ROTA token yenileme bağlantı hatası.',
+    }
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    return {
+      ok: false,
+      reason: 'auth_expired',
+      error: `ROTA oturum süresi dolmuş (yenileme jetonu reddedildi, HTTP ${res.status}). Ebeveyn panelinden 6 haneli kod ile yeniden bağlayın.`,
+    }
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '')
+    return {
+      ok: false,
+      reason: 'refresh_failed',
+      error: `ROTA token yenilenemedi (HTTP ${res.status})${errText ? `: ${errText.slice(0, 120)}` : '.'}`,
+    }
+  }
+
+  const data = await res.json().catch(() => ({}))
+  const { token, refreshToken, expiresAt } = extractRotaTokens(data)
+  if (!token) {
+    return {
+      ok: false,
+      reason: 'refresh_failed',
+      error: 'ROTA token yenileme yanıtı token içermedi.',
+    }
+  }
+
+  const nextRefresh = refreshToken || currentRefresh
+  await admin
+    .from('profiller')
+    .update({
+      rota_bridge_token: token,
+      rota_bridge_refresh_token: nextRefresh,
+      rota_token_expires_at: expiresAt,
+    })
+    .eq('id', profil.id)
+    .eq('aile_id', aileId)
+
+  return { ok: true, token, refreshToken: nextRefresh, expiresAt }
+}
+
+async function pushEntryWithAutoRefresh(
+  admin: any,
+  profil: {
+    id: string
+    rota_bridge_token?: string | null
+    rota_bridge_refresh_token?: string | null
+    rota_token_expires_at?: string | null
+  },
+  aileId: string,
+  entry: Record<string, unknown>,
+  dateKey?: string,
+) {
+  let activeToken = String(profil.rota_bridge_token || '').trim() || null
+  const hasRefresh = Boolean(String(profil.rota_bridge_refresh_token || '').trim())
+  let refreshed = false
+
+  if ((!activeToken || isTokenNearExpiry(profil.rota_token_expires_at)) && hasRefresh) {
+    const refRes = await refreshRotaBridgeToken(admin, profil, aileId)
+    refreshed = true
+    if (refRes.ok && refRes.token) {
+      activeToken = refRes.token
+    } else if (refRes.reason === 'auth_expired') {
+      await clearRotaTokens(admin, profil.id, aileId)
+      return { ok: false, skipped: false, reason: 'auth_expired', error: refRes.error }
+    } else if (!activeToken) {
+      return { ok: false, skipped: false, reason: refRes.reason, error: refRes.error }
+    }
+  }
+
+  if (!activeToken) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'missing_token',
+      message: 'ROTA bağlı görünüyor ama köprü tokenı eksik — Ebeveyn panelinden 6 haneli kod ile yeniden bağlayın.',
+    }
+  }
+
+  let rotaRes = await pushEntryToRotaServer(activeToken, entry, dateKey)
+  if (rotaRes.ok) return rotaRes
+
+  if (rotaRes.reason === 'auth_expired' && hasRefresh && !refreshed) {
+    const refRes = await refreshRotaBridgeToken(admin, profil, aileId)
+    if (refRes.ok && refRes.token) {
+      rotaRes = await pushEntryToRotaServer(refRes.token, entry, dateKey)
+      if (rotaRes.ok) return rotaRes
+    } else if (refRes.reason === 'auth_expired') {
+      await clearRotaTokens(admin, profil.id, aileId)
+      return { ok: false, skipped: false, reason: 'auth_expired', error: refRes.error }
+    } else {
+      return { ok: false, skipped: false, reason: refRes.reason, error: refRes.error }
+    }
+  }
+
+  if (rotaRes.reason === 'auth_expired') {
+    await clearRotaTokens(admin, profil.id, aileId)
+  }
+  return rotaRes
+}
+
 async function pushEntryToRotaServer(
   bridgeToken: string,
   entry: Record<string, unknown>,
@@ -146,6 +317,14 @@ async function pushEntryToRotaServer(
 
   if (!postRes.ok) {
     const errText = await postRes.text().catch(() => '')
+    if (postRes.status === 401 || postRes.status === 403) {
+      return {
+        ok: false,
+        skipped: false,
+        reason: 'auth_expired',
+        error: `ROTA oturum süresi dolmuş (HTTP ${postRes.status}). Ebeveyn panelinden 6 haneli kod ile yeniden bağlayın.`,
+      }
+    }
     return {
       ok: false,
       skipped: false,
@@ -189,15 +368,16 @@ Deno.serve(async (req) => {
     if (action === 'snapshot') {
       const dateKey = String(payload.dateKey || new Date().toISOString().slice(0, 10))
       const [{ data: rawProfiller, error: pErr }, { data: durum, error: dErr }] = await Promise.all([
-        admin.from('profiller').select('id, aile_id, ad, sinif, mod, xp, yildiz, rota_bagli, rota_bridge_token, rota_bridge_paired_at, uyku_saati, koyu_tema, calisiyor, yardim_istegi, yardim_notu, yardim_zamani').eq('aile_id', aileId).order('sinif', { ascending: false }),
+        admin.from('profiller').select('id, aile_id, ad, sinif, mod, xp, yildiz, rota_bagli, rota_bridge_token, rota_bridge_refresh_token, rota_token_expires_at, rota_bridge_paired_at, uyku_saati, koyu_tema, calisiyor, yardim_istegi, yardim_notu, yardim_zamani').eq('aile_id', aileId).order('sinif', { ascending: false }),
         admin.from('aile_durum').select('*').eq('aile_id', aileId).maybeSingle(),
       ])
       if (pErr) return json({ ok: false, error: pErr.message }, 500)
       if (dErr) return json({ ok: false, error: dErr.message }, 500)
 
-      const profiller = (rawProfiller || []).map(({ rota_bridge_token, ...rest }) => ({
+      const profiller = (rawProfiller || []).map(({ rota_bridge_token, rota_bridge_refresh_token, ...rest }) => ({
         ...rest,
-        rota_token_hazir: Boolean(rota_bridge_token),
+        rota_token_hazir: Boolean(rota_bridge_token || rota_bridge_refresh_token),
+        rota_refresh_hazir: Boolean(rota_bridge_refresh_token),
       }))
 
       const ids = profiller.map((p) => p.id)
@@ -321,7 +501,7 @@ Deno.serve(async (req) => {
       }
 
       const data = await res.json()
-      const bridgeToken = data?.token || data?.kopruJeton
+      const { token: bridgeToken, refreshToken, expiresAt } = extractRotaTokens(data)
       if (!bridgeToken) {
         return json({ ok: false, error: 'ROTA token döndürmedi.' }, 502)
       }
@@ -332,6 +512,8 @@ Deno.serve(async (req) => {
         .update({
           rota_bagli: true,
           rota_bridge_token: bridgeToken,
+          rota_bridge_refresh_token: refreshToken,
+          rota_token_expires_at: expiresAt,
           rota_bridge_paired_at: pairedAt,
         })
         .eq('id', profilId)
@@ -396,6 +578,8 @@ Deno.serve(async (req) => {
         .update({
           rota_bagli: false,
           rota_bridge_token: null,
+          rota_bridge_refresh_token: null,
+          rota_token_expires_at: null,
           rota_bridge_paired_at: null,
         })
         .eq('id', profilId)
@@ -410,12 +594,12 @@ Deno.serve(async (req) => {
       const targetDate = String(dateKey || new Date().toISOString().slice(0, 10))
       const { data: profil } = await admin
         .from('profiller')
-        .select('id, rota_bagli, rota_bridge_token')
+        .select('id, rota_bagli, rota_bridge_token, rota_bridge_refresh_token, rota_token_expires_at')
         .eq('id', profilId)
         .eq('aile_id', aileId)
         .maybeSingle()
       if (!profil) return json({ ok: false, error: 'Profil bulunamadı.' }, 404)
-      if (!profil.rota_bagli || !profil.rota_bridge_token) {
+      if (!profil.rota_bagli || (!profil.rota_bridge_token && !profil.rota_bridge_refresh_token)) {
         return json({
           ok: false,
           error: 'ROTA tokenı bulunamadı. Lütfen 6 haneli kod ile yeniden bağlayın.',
@@ -432,7 +616,7 @@ Deno.serve(async (req) => {
         return json({ ok: false, error: `${targetDate} için gönderilecek gün sonu kaydı bulunamadı.` }, 404)
       }
 
-      const rotaRes = await pushEntryToRotaServer(profil.rota_bridge_token, row, targetDate)
+      const rotaRes = await pushEntryWithAutoRefresh(admin, profil, aileId, row, targetDate)
       if (rotaRes.ok) {
         await admin
           .from('gun_sonu_kayitlari')
@@ -441,6 +625,8 @@ Deno.serve(async (req) => {
             rota_aktarim_at: rotaRes.syncedAt,
           })
           .eq('id', row.id)
+      } else {
+        console.error('[ritim-sync] sync-rota-pending failed:', profilId, targetDate, rotaRes)
       }
       return json({ ok: Boolean(rotaRes.ok), rotaResult: rotaRes })
     }
@@ -562,7 +748,7 @@ Deno.serve(async (req) => {
       if (!profilId || !dateKey || !entry) return json({ ok: false, error: 'Eksik veri.' }, 400)
       const { data: own } = await admin
         .from('profiller')
-        .select('id, rota_bagli, rota_bridge_token')
+        .select('id, rota_bagli, rota_bridge_token, rota_bridge_refresh_token, rota_token_expires_at')
         .eq('id', profilId)
         .eq('aile_id', aileId)
         .maybeSingle()
@@ -599,9 +785,9 @@ Deno.serve(async (req) => {
         message: 'ROTA bağlı değil — kayıt yalnızca Ritim/Supabase üzerinde saklandı.',
       }
 
-      if (own.rota_bagli && own.rota_bridge_token) {
+      if (own.rota_bagli && (own.rota_bridge_token || own.rota_bridge_refresh_token)) {
         try {
-          rotaResult = await pushEntryToRotaServer(own.rota_bridge_token, entry, dateKey)
+          rotaResult = await pushEntryWithAutoRefresh(admin, own, aileId, entry, dateKey)
           if (rotaResult.ok) {
             await admin
               .from('gun_sonu_kayitlari')
@@ -611,6 +797,8 @@ Deno.serve(async (req) => {
               })
               .eq('profil_id', profilId)
               .eq('tarih', dateKey)
+          } else {
+            console.error('[ritim-sync] upsert-end-of-day ROTA push failed:', profilId, dateKey, rotaResult)
           }
         } catch (rotaErr) {
           rotaResult = {
@@ -620,7 +808,7 @@ Deno.serve(async (req) => {
             error: rotaErr instanceof Error ? rotaErr.message : 'ROTA bağlantı hatası.',
           }
         }
-      } else if (own.rota_bagli && !own.rota_bridge_token) {
+      } else if (own.rota_bagli && !own.rota_bridge_token && !own.rota_bridge_refresh_token) {
         rotaResult = {
           ok: false,
           skipped: true,

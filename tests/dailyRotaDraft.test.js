@@ -4,6 +4,8 @@ import {
   validateSlotQuestionRows,
   buildEndOfDayEntryFromDraft,
   getDraftTotalQuestions,
+  sanitizeDigits,
+  blockNonDigitKeydown,
 } from '../src/utils/dailyRotaDraft.js'
 
 describe('Gün İçi Parçalı ROTA Veri Girişi', () => {
@@ -23,6 +25,10 @@ describe('Gün İçi Parçalı ROTA Veri Girişi', () => {
     const valid = validateSlotQuestionRow({ ders: 'Türkçe', cozulen: 20, dogru: 15, yanlis: 3 })
     expect(valid.ok).toBe(true)
     expect(valid.bos).toBe(2)
+
+    const missingResults = validateSlotQuestionRow({ ders: 'Hayat Bilgisi', cozulen: 30, dogru: 0, yanlis: 0 })
+    expect(missingResults.ok).toBe(false)
+    expect(missingResults.error).toContain('doğru ve yanlış')
   })
 
   it('farklı zaman dilimlerindeki aynı dersleri toplayarak ROTA özetini üretir', () => {
@@ -57,5 +63,47 @@ describe('Gün İçi Parçalı ROTA Veri Girişi', () => {
     expect(entry.kitap_adi).toBe('Küçük Prens')
     expect(entry.kitap_sayfa).toBe(35)
     expect(entry.tr_kelimeler[0].kelime).toBe('Azim')
+  })
+
+  it('sanitizeDigits yalnızca rakamları korur ve harf/sembolleri temizler', () => {
+    expect(sanitizeDigits('60')).toBe('60')
+    expect(sanitizeDigits('a6b0e-+.,')).toBe('60')
+    expect(sanitizeDigits('abc')).toBe('')
+    expect(sanitizeDigits(null)).toBe('')
+  })
+
+  it('blockNonDigitKeydown harfleri engeller, rakamları ve kontrol tuşlarını serbest bırakır', () => {
+    const makeEvent = (key, extras = {}) => {
+      let prevented = false
+      return {
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        ...extras,
+        preventDefault: () => { prevented = true },
+        wasPrevented: () => prevented,
+      }
+    }
+
+    const digit = makeEvent('5')
+    blockNonDigitKeydown(digit)
+    expect(digit.wasPrevented()).toBe(false)
+
+    const letter = makeEvent('e')
+    blockNonDigitKeydown(letter)
+    expect(letter.wasPrevented()).toBe(true)
+
+    const minus = makeEvent('-')
+    blockNonDigitKeydown(minus)
+    expect(minus.wasPrevented()).toBe(true)
+
+    const backspace = makeEvent('Backspace')
+    blockNonDigitKeydown(backspace)
+    expect(backspace.wasPrevented()).toBe(false)
+
+    const copy = makeEvent('c', { ctrlKey: true })
+    blockNonDigitKeydown(copy)
+    expect(copy.wasPrevented()).toBe(false)
   })
 })

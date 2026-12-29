@@ -1200,7 +1200,7 @@ function quickSim(time, simDay = dayIndex.value) {
 
             <div v-else class="space-y-2">
               <p v-if="state.rotaBridge?.[pKey]?.rotaBagli" class="text-[11px] font-semibold text-amber-800">
-                Eski bağlantıdan token eksik. ROTA’dan yeni 6 haneli kod alıp bağlayın — bekleyen bugünkü kayıt otomatik gönderilir.
+                ROTA oturum süresi doldu veya token eksik. ROTA’dan yeni 6 haneli kod alıp bağlayın — bekleyen bugünkü kayıt otomatik gönderilir.
               </p>
               <form @submit.prevent="handlePairRota(pKey)" class="flex items-center gap-2">
                 <input

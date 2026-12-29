@@ -20,6 +20,9 @@ export function validateSlotQuestionRow(row) {
   if (cozulen === 0) {
     return { ok: false, error: `${ders} için soru sayısı 0'dan büyük olmalıdır.` }
   }
+  if (dogru === 0 && yanlis === 0) {
+    return { ok: false, error: `${ders}: ${cozulen} soru için doğru ve yanlış sayısını girmedin, kontrol eder misin?` }
+  }
   if (dogru + yanlis > cozulen) {
     return { ok: false, error: `${ders}: Doğru + yanlış (${dogru + yanlis}), soru sayısını (${cozulen}) geçemez.` }
   }
@@ -118,4 +121,24 @@ export function getDraftTotalQuestions(draft) {
     }
   }
   return total
+}
+
+/**
+ * Yalnızca 0-9 rakamlarını bırakır; harf, boşluk, nokta, e, +, - gibi karakterleri temizler.
+ */
+export function sanitizeDigits(value) {
+  return String(value ?? '').replace(/\D+/g, '')
+}
+
+/**
+ * Sayısal input için klavyeden rakam dışı karakter girişini engeller.
+ * Backspace, Delete, Tab, Enter, Escape, ok tuşları ve Ctrl/Cmd kısayollarına izin verir.
+ */
+export function blockNonDigitKeydown(event) {
+  if (!event || event.ctrlKey || event.metaKey || event.altKey) return
+  const key = event.key
+  if (!key || key.length > 1) return
+  if (!/^\d$/.test(key)) {
+    event.preventDefault()
+  }
 }
