@@ -131,11 +131,21 @@ export function sanitizeDigits(value) {
 }
 
 /**
+ * Düzenlenebilir sayısal metin alanı için rakamları temizler ve baştaki gereksiz sıfırları kaldırır.
+ * Boş string ("") ve tek sıfır ("0") korunur; böylece Backspace ile alan temizlenebilir ve 0 üstüne yazınca "05" oluşmaz.
+ */
+export function normalizeDigitInput(value) {
+  const digits = sanitizeDigits(value)
+  if (digits === '') return ''
+  return digits.replace(/^0+(?=\d)/, '')
+}
+
+/**
  * Sayısal input için klavyeden rakam dışı karakter girişini engeller.
- * Backspace, Delete, Tab, Enter, Escape, ok tuşları ve Ctrl/Cmd kısayollarına izin verir.
+ * Backspace, Delete, Tab, Enter, Escape, ok tuşları, IME ve Ctrl/Cmd kısayollarına izin verir.
  */
 export function blockNonDigitKeydown(event) {
-  if (!event || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!event || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
   const key = event.key
   if (!key || key.length > 1) return
   if (!/^\d$/.test(key)) {

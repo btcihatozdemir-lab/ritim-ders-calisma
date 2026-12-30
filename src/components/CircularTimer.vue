@@ -4,7 +4,7 @@ import { formatCountdown } from '../utils/timeEngine.js'
 import { DEFAULT_SUBJECTS, calculateNet } from '../utils/endOfDayLogic.js'
 import {
   validateSlotQuestionRows,
-  sanitizeDigits,
+  normalizeDigitInput,
   blockNonDigitKeydown,
 } from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
@@ -114,24 +114,41 @@ const trWord = ref({ kelime: '', anlam: '' })
 const ingWord = ref({ kelime: '', anlam: '' })
 const idiom = ref({ ifade: '', anlam: '' })
 
+function toEditableDigits(val, keepZero = false) {
+  if (val === '' || val === null || val === undefined) return ''
+  const num = Math.max(0, Math.floor(Number(val) || 0))
+  if (num === 0 && !keepZero) return ''
+  return String(num)
+}
+
 function syncInlineFields() {
   const b = props.blockInfo.active
   inlineError.value = ''
   const existing = b?.id ? props.draft?.slotLogs?.[b.id]?.rows : null
   if (Array.isArray(existing) && existing.length > 0) {
-    questionRows.value = existing.map((r) => ({ ...r }))
+    questionRows.value = existing.map((r) => ({
+      ders: r.ders || subjects.value[0],
+      cozulen: toEditableDigits(r.cozulen, false),
+      dogru: toEditableDigits(r.dogru, true),
+      yanlis: toEditableDigits(r.yanlis, true),
+    }))
   } else {
     questionRows.value = [{ ders: subjects.value[0], cozulen: '', dogru: '', yanlis: '' }]
   }
   bookTitle.value = props.draft?.kitap_adi || ''
-  bookPages.value = props.draft?.kitap_sayfa || ''
+  bookPages.value = toEditableDigits(props.draft?.kitap_sayfa, false)
   bookFinished.value = Boolean(props.draft?.kitap_bitti)
   trWord.value = props.draft?.tr_kelimeler?.[0] ? { ...props.draft.tr_kelimeler[0] } : { kelime: '', anlam: '' }
   ingWord.value = props.draft?.ing_kelimeler?.[0] ? { ...props.draft.ing_kelimeler[0] } : { kelime: '', anlam: '' }
   idiom.value = props.draft?.atasozu_deyimler?.[0] ? { ...props.draft.atasozu_deyimler[0] } : { ifade: '', anlam: '' }
 }
 
-watch(() => [props.blockInfo.active?.id, props.profileId], syncInlineFields, { immediate: true })
+// DİKKAT: Tek getter yerine dizi kaynakları izlenir; aksi halde blockInfo her saniye yenilendiği için tüm alanlar her saniye silinir!
+watch(
+  [() => props.blockInfo.active?.id, () => props.profileId],
+  syncInlineFields,
+  { immediate: true }
+)
 
 function isSubjectDisabled(subject, currentIdx) {
   return questionRows.value.some((r, idx) => idx !== currentIdx && r.ders === subject)
@@ -166,7 +183,7 @@ function rowNet(row) {
 }
 
 function onRowDigitInput(row, field, event) {
-  const clean = sanitizeDigits(event?.target?.value)
+  const clean = normalizeDigitInput(event?.target?.value)
   if (event?.target && event.target.value !== clean) {
     event.target.value = clean
   }
@@ -174,7 +191,7 @@ function onRowDigitInput(row, field, event) {
 }
 
 function onBookPagesInput(event) {
-  const clean = sanitizeDigits(event?.target?.value)
+  const clean = normalizeDigitInput(event?.target?.value)
   if (event?.target && event.target.value !== clean) {
     event.target.value = clean
   }
@@ -307,6 +324,17 @@ function submitInlineReading() {
                 class="text-[11px] font-bold tabular-nums opacity-70"
               >
                 Başlangıç: {{ blockInfo.next.start }}
+              </span>
+              <span
+                v-if="bufferEnabled"
+                class="rounded-full px-2 py-0.5 text-[10px] font-extrabold"
+                :class="
+                  theme === 'pastel' && !isQuiet
+                    ? 'bg-violet-100 text-violet-700'
+                    : 'bg-amber-400/20 text-amber-300 border border-amber-400/35'
+                "
+              >
+                {{ blockInfo.active?.shifted ? '+20 dk kaydı' : '+20 dk açık (18:30+)' }}
               </span>
             </div>
 
@@ -662,9 +690,9 @@ function submitInlineReading() {
                   ? 'bg-white border-pink-200 text-rose-900'
                   : 'bg-slate-800/75 border-slate-700/70 text-slate-300'
             ]"
-            title="+20 dk tampon"
+            :title="bufferEnabled ? '+20 dk tampon AÇIK (18:30 sonrası bloklar kaydırıldı)' : '+20 dk tamponu aç (18:30 sonrası blokları kaydır)'"
           >
-            +20
+            {{ bufferEnabled ? '+20✓' : '+20' }}
           </button>
 
           <button

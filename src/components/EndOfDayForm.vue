@@ -9,7 +9,7 @@ import {
   END_OF_DAY_TIMES,
 } from '../utils/endOfDayLogic.js'
 import {
-  sanitizeDigits,
+  normalizeDigitInput,
   blockNonDigitKeydown,
 } from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
@@ -22,6 +22,7 @@ const props = defineProps({
   theme: { type: String, default: 'dark' },
   isQuiet: { type: Boolean, default: false },
   forced: { type: Boolean, default: false }, // true ise ROTA saati gelmiştir: veri gönderilmeden kapanmaz!
+  startLabel: { type: String, default: '' },
   deadlineLabel: { type: String, default: '' },
 })
 
@@ -70,25 +71,72 @@ const examName = ref('')
 const examBranchSubject = ref('Matematik')
 const examRows = ref([])
 
+function toEditableDigits(val) {
+  if (val === '' || val === null || val === undefined) return ''
+  const num = Math.max(0, Math.floor(Number(val) || 0))
+  return num === 0 ? '' : String(num)
+}
+
 function cloneEntry(src) {
   const base = createEmptyEndOfDayEntry(props.profileId, props.dateKey)
-  if (!src) return base
+  const source = src || base
+  const rawRows = source.ders_kayitlari?.length ? source.ders_kayitlari : base.ders_kayitlari
   return {
     ...base,
-    ...src,
-    ders_kayitlari: (src.ders_kayitlari?.length ? src.ders_kayitlari : base.ders_kayitlari).map((r) => ({ ...r })),
-    denemeler: Array.isArray(src.denemeler) ? src.denemeler.map((d) => ({ ...d })) : [],
-    tr_kelimeler: (src.tr_kelimeler?.length ? src.tr_kelimeler : base.tr_kelimeler).map((r) => ({ ...r })),
-    ing_kelimeler: (src.ing_kelimeler?.length ? src.ing_kelimeler : base.ing_kelimeler).map((r) => ({ ...r })),
-    atasozu_deyimler: (src.atasozu_deyimler?.length ? src.atasozu_deyimler : base.atasozu_deyimler).map((r) => ({ ...r })),
-    yatma_onaylari: { ...base.yatma_onaylari, ...(src.yatma_onaylari || {}) },
+    ...source,
+    kitap_sayfa: toEditableDigits(source.kitap_sayfa),
+    ders_kayitlari: rawRows.map((r) => {
+      const cozulen = Math.max(0, Math.floor(Number(r.cozulen) || 0))
+      const dogru = Math.max(0, Math.floor(Number(r.dogru) || 0))
+      const yanlis = Math.max(0, Math.floor(Number(r.yanlis) || 0))
+      return {
+        ...r,
+        cozulen: toEditableDigits(cozulen),
+        dogru: toEditableDigits(dogru),
+        yanlis: toEditableDigits(yanlis),
+        net: calculateNet(dogru, yanlis, props.profileId),
+      }
+    }),
+    denemeler: Array.isArray(source.denemeler) ? source.denemeler.map((d) => ({ ...d })) : [],
+    tr_kelimeler: (source.tr_kelimeler?.length ? source.tr_kelimeler : base.tr_kelimeler).map((r) => ({ ...r })),
+    ing_kelimeler: (source.ing_kelimeler?.length ? source.ing_kelimeler : base.ing_kelimeler).map((r) => ({ ...r })),
+    atasozu_deyimler: (source.atasozu_deyimler?.length ? source.atasozu_deyimler : base.atasozu_deyimler).map((r) => ({ ...r })),
+    yatma_onaylari: { ...base.yatma_onaylari, ...(source.yatma_onaylari || {}) },
+  }
+}
+
+function serializeEntry(src) {
+  const base = createEmptyEndOfDayEntry(props.profileId, props.dateKey)
+  const source = src || base
+  const rawRows = source.ders_kayitlari?.length ? source.ders_kayitlari : base.ders_kayitlari
+  return {
+    ...base,
+    ...source,
+    kitap_sayfa: Math.max(0, Math.floor(Number(source.kitap_sayfa) || 0)),
+    ders_kayitlari: rawRows.map((r) => {
+      const cozulen = Math.max(0, Math.floor(Number(r.cozulen) || 0))
+      const dogru = Math.max(0, Math.floor(Number(r.dogru) || 0))
+      const yanlis = Math.max(0, Math.floor(Number(r.yanlis) || 0))
+      return {
+        ...r,
+        cozulen,
+        dogru,
+        yanlis,
+        net: calculateNet(dogru, yanlis, props.profileId),
+      }
+    }),
+    denemeler: Array.isArray(source.denemeler) ? source.denemeler.map((d) => ({ ...d })) : [],
+    tr_kelimeler: (source.tr_kelimeler?.length ? source.tr_kelimeler : base.tr_kelimeler).map((r) => ({ ...r })),
+    ing_kelimeler: (source.ing_kelimeler?.length ? source.ing_kelimeler : base.ing_kelimeler).map((r) => ({ ...r })),
+    atasozu_deyimler: (source.atasozu_deyimler?.length ? source.atasozu_deyimler : base.atasozu_deyimler).map((r) => ({ ...r })),
+    yatma_onaylari: { ...base.yatma_onaylari, ...(source.yatma_onaylari || {}) },
   }
 }
 
 const form = ref(cloneEntry(props.initialEntry))
 
 watch(
-  () => [props.profileId, props.dateKey],
+  [() => props.profileId, () => props.dateKey],
   () => {
     form.value = cloneEntry(props.initialEntry)
   }
@@ -118,18 +166,19 @@ function shortSubjectName(name) {
 function syncNet(row) {
   const d = Math.max(0, Number(row.dogru) || 0)
   const y = Math.max(0, Number(row.yanlis) || 0)
-  if (Number(row.cozulen) < d + y) {
-    row.cozulen = d + y
+  const currentSoru = Math.max(0, Number(row.cozulen) || 0)
+  if (d + y > 0 && currentSoru < d + y) {
+    row.cozulen = String(d + y)
   }
   row.net = calculateNet(d, y, props.profileId)
 }
 
 function onNumberFieldInput(target, field, event, after) {
-  const clean = sanitizeDigits(event?.target?.value)
+  const clean = normalizeDigitInput(event?.target?.value)
   if (event?.target && event.target.value !== clean) {
     event.target.value = clean
   }
-  target[field] = clean === '' ? 0 : Number(clean)
+  target[field] = clean
   if (after) after()
 }
 
@@ -154,12 +203,12 @@ function openExamForm(type) {
   if (type === 'genel') {
     examRows.value = form.value.ders_kayitlari.map((r) => ({
       ders: r.ders,
-      cozulen: props.profileId === 'grade7' ? (['Türkçe', 'Matematik', 'Fen Bilimleri'].includes(r.ders) ? 20 : 10) : 10,
-      dogru: 0,
-      yanlis: 0,
+      cozulen: String(props.profileId === 'grade7' ? (['Türkçe', 'Matematik', 'Fen Bilimleri'].includes(r.ders) ? 20 : 10) : 10),
+      dogru: '',
+      yanlis: '',
     }))
   } else {
-    examRows.value = [{ ders: examBranchSubject.value, cozulen: 20, dogru: 0, yanlis: 0 }]
+    examRows.value = [{ ders: examBranchSubject.value, cozulen: '20', dogru: '', yanlis: '' }]
   }
   examFormOpen.value = true
 }
@@ -198,10 +247,13 @@ function addExamToDay() {
   for (const r of rows) {
     const target = form.value.ders_kayitlari.find((d) => d.ders === r.ders)
     if (!target) continue
-    target.cozulen = (Number(target.cozulen) || 0) + r.cozulen
-    target.dogru = (Number(target.dogru) || 0) + r.dogru
-    target.yanlis = (Number(target.yanlis) || 0) + r.yanlis
-    target.net = calculateNet(target.dogru, target.yanlis, props.profileId)
+    const nextCozulen = (Number(target.cozulen) || 0) + r.cozulen
+    const nextDogru = (Number(target.dogru) || 0) + r.dogru
+    const nextYanlis = (Number(target.yanlis) || 0) + r.yanlis
+    target.cozulen = toEditableDigits(nextCozulen)
+    target.dogru = toEditableDigits(nextDogru)
+    target.yanlis = toEditableDigits(nextYanlis)
+    target.net = calculateNet(nextDogru, nextYanlis, props.profileId)
   }
 
   examFormOpen.value = false
@@ -213,10 +265,13 @@ function removeExam(idx) {
     for (const r of ex.rows) {
       const target = form.value.ders_kayitlari.find((d) => d.ders === r.ders)
       if (!target) continue
-      target.cozulen = Math.max(0, (Number(target.cozulen) || 0) - (Number(r.cozulen) || 0))
-      target.dogru = Math.max(0, (Number(target.dogru) || 0) - (Number(r.dogru) || 0))
-      target.yanlis = Math.max(0, (Number(target.yanlis) || 0) - (Number(r.yanlis) || 0))
-      target.net = calculateNet(target.dogru, target.yanlis, props.profileId)
+      const nextCozulen = Math.max(0, (Number(target.cozulen) || 0) - (Number(r.cozulen) || 0))
+      const nextDogru = Math.max(0, (Number(target.dogru) || 0) - (Number(r.dogru) || 0))
+      const nextYanlis = Math.max(0, (Number(target.yanlis) || 0) - (Number(r.yanlis) || 0))
+      target.cozulen = toEditableDigits(nextCozulen)
+      target.dogru = toEditableDigits(nextDogru)
+      target.yanlis = toEditableDigits(nextYanlis)
+      target.net = calculateNet(nextDogru, nextYanlis, props.profileId)
     }
   }
   form.value.denemeler.splice(idx, 1)
@@ -229,7 +284,8 @@ async function handleSubmit() {
   rotaNotice.value = ''
   rotaStatus.value = ''
 
-  const check = validateEndOfDayEntry(form.value, summary.value)
+  const normalizedEntry = serializeEntry(form.value)
+  const check = validateEndOfDayEntry(normalizedEntry, summary.value)
   if (!check.ok) {
     validationError.value = check.error
     return
@@ -238,7 +294,7 @@ async function handleSubmit() {
   saving.value = true
   emit('save', {
     profileId: props.profileId,
-    entry: cloneEntry(form.value),
+    entry: normalizedEntry,
     summary: summary.value,
     onDone: (res) => {
       saving.value = false
@@ -301,7 +357,7 @@ async function handleSubmit() {
             class="rounded-full px-3 py-1 text-[11px] font-bold"
             style="background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4);"
           >
-            Zorunlu ({{ END_OF_DAY_TIMES[profileId] }}<template v-if="deadlineLabel">–{{ deadlineLabel }}</template>)
+            Zorunlu ({{ startLabel || END_OF_DAY_TIMES[profileId] }}<template v-if="deadlineLabel">–{{ deadlineLabel }}</template>)
           </span>
           <button
             v-else
@@ -470,13 +526,13 @@ async function handleSubmit() {
                   <span class="truncate">{{ shortSubjectName(row.ders) }}</span>
                 </div>
                 <div class="col-span-2">
-                  <input :value="row.cozulen" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'cozulen', $event)" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                  <input :value="row.cozulen" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'cozulen', $event)" class="w-full bg-transparent text-center text-sm font-semibold text-white placeholder:text-slate-500 tabular-nums outline-none border-b border-slate-700/70 focus:border-emerald-400 py-0.5" />
                 </div>
                 <div class="col-span-2">
-                  <input :value="row.dogru" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'dogru', $event, () => syncNet(row))" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                  <input :value="row.dogru" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'dogru', $event, () => syncNet(row))" class="w-full bg-transparent text-center text-sm font-semibold text-white placeholder:text-slate-500 tabular-nums outline-none border-b border-slate-700/70 focus:border-emerald-400 py-0.5" />
                 </div>
                 <div class="col-span-2">
-                  <input :value="row.yanlis" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'yanlis', $event, () => syncNet(row))" class="w-full bg-transparent text-center text-sm font-semibold text-white tabular-nums outline-none border-b border-transparent focus:border-emerald-400 py-0.5" />
+                  <input :value="row.yanlis" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" @keydown="blockNonDigitKeydown" @input="onNumberFieldInput(row, 'yanlis', $event, () => syncNet(row))" class="w-full bg-transparent text-center text-sm font-semibold text-white placeholder:text-slate-500 tabular-nums outline-none border-b border-slate-700/70 focus:border-emerald-400 py-0.5" />
                 </div>
                 <div class="col-span-1 text-right text-xs font-extrabold text-emerald-300 tabular-nums">
                   {{ row.net }}
@@ -506,9 +562,10 @@ async function handleSubmit() {
               inputmode="numeric"
               pattern="[0-9]*"
               autocomplete="off"
+              placeholder="0"
               @keydown="blockNonDigitKeydown"
               @input="onNumberFieldInput(form, 'kitap_sayfa', $event)"
-              class="w-full rounded-xl px-4 py-2.5 text-sm text-white tabular-nums border outline-none focus:border-emerald-400"
+              class="w-full rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 tabular-nums border outline-none focus:border-emerald-400"
               style="background:#0d1613;border-color:rgba(255,255,255,0.14);"
             />
           </div>

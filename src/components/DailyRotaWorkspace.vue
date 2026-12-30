@@ -4,7 +4,7 @@ import { DEFAULT_SUBJECTS, calculateNet } from '../utils/endOfDayLogic.js'
 import {
   validateSlotQuestionRows,
   getDraftTotalQuestions,
-  sanitizeDigits,
+  normalizeDigitInput,
   blockNonDigitKeydown,
 } from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
@@ -88,7 +88,7 @@ function rowNet(row) {
 }
 
 function onRowDigitInput(row, field, event) {
-  const clean = sanitizeDigits(event?.target?.value)
+  const clean = normalizeDigitInput(event?.target?.value)
   if (event?.target && event.target.value !== clean) {
     event.target.value = clean
   }
@@ -96,7 +96,7 @@ function onRowDigitInput(row, field, event) {
 }
 
 function onBookPagesInput(event) {
-  const clean = sanitizeDigits(event?.target?.value)
+  const clean = normalizeDigitInput(event?.target?.value)
   if (event?.target && event.target.value !== clean) {
     event.target.value = clean
   }

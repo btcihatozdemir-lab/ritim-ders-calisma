@@ -40,6 +40,18 @@ export const QUIET_END_MIN = parseTimeToMinutes(QUIET_WINDOW.end) // 1230 (20:30
 export const BUFFER_ANCHOR_MIN = parseTimeToMinutes(COMMON_RULES.bufferAnchor) // 1110 (18:30)
 
 /**
+ * "HH:MM" saatini +20 dk tampon kadar ileri kaydırır (gün sonu 23:55 ile sınırlı).
+ * Yalnızca 18:30 (BUFFER_ANCHOR_MIN) ve sonrası saatler kaydırılır.
+ */
+export function shiftTimeStringByBuffer(timeStr, offsetMinutes = 0, maxMinutes = 1435) {
+  const shift = Math.max(0, Math.round(Number(offsetMinutes) || 0))
+  if (shift === 0 || typeof timeStr !== 'string') return timeStr
+  const orig = parseTimeToMinutes(timeStr)
+  if (orig < BUFFER_ANCHOR_MIN) return timeStr
+  return formatMinutesToTime(Math.min(maxMinutes, orig + shift))
+}
+
+/**
  * Verilen dakika 20:00–20:30 Tam Sessizlik penceresi içinde mi?
  */
 export function isQuietWindow(minutesNow) {

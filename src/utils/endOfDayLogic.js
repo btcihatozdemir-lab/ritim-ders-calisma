@@ -53,12 +53,14 @@ export function getEndOfDayWindowState({
   profileId,
   bedtime = null,
   isSubmitted = false,
+  bufferMinutes = 0,
 }) {
   if (isSubmitted) return 'submitted'
+  const shift = Math.max(0, Math.round(Number(bufferMinutes) || 0))
   const startTime = END_OF_DAY_TIMES[profileId] || END_OF_DAY_TIMES.grade7
   const endTime = bedtime || (profileId === 'grade3' ? '21:15' : '22:30')
-  const startMin = parseTimeToMinutes(startTime)
-  const endMin = parseTimeToMinutes(endTime)
+  const startMin = Math.min(1430, parseTimeToMinutes(startTime) + shift)
+  const endMin = Math.min(1435, parseTimeToMinutes(endTime) + shift)
 
   if (nowMinutes < startMin) return 'before'
   if (nowMinutes >= startMin && nowMinutes < endMin) return 'forced'

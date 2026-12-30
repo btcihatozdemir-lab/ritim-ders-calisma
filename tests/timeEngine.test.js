@@ -7,6 +7,7 @@ import {
   isQuietWindow,
   isQuietWarningWindow,
   applyLittleOneBuffer,
+  shiftTimeStringByBuffer,
   resolveActiveBlock,
 } from '../src/utils/timeEngine.js'
 import { PROFILES, getWeeklyMinQuestions } from '../src/data/seedSchedule.js'
@@ -106,6 +107,13 @@ describe('Yerel +20 dk Ufaklık Tamponu', () => {
     const rota = shifted.find((b) => b.category === 'rota')
     expect(rota.start).toBe('20:50')
     expect(rota.end).toBe('21:05')
+  })
+
+  it('shiftTimeStringByBuffer 18:30 sonrası saatleri +20 dk kaydırır, öncesine dokunmaz', () => {
+    expect(shiftTimeStringByBuffer('17:00', 20)).toBe('17:00')
+    expect(shiftTimeStringByBuffer('22:05', 20)).toBe('22:25')
+    expect(shiftTimeStringByBuffer('22:30', 20)).toBe('22:50')
+    expect(shiftTimeStringByBuffer('22:30', 0)).toBe('22:30')
   })
 })
 

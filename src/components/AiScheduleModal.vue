@@ -4,18 +4,17 @@ import { buildAiSchedulePrompt, parseAndValidateAiSchedule, gunNoToJsDay } from 
 import { DAY_SHORT_NAMES } from '../data/seedSchedule.js'
 import { aiEdgeFunctionEnabled } from '../services/supabaseClient.js'
 import { requestAiScheduleFromEdge } from '../services/syncService.js'
-import { sanitizeDigits, blockNonDigitKeydown } from '../utils/dailyRotaDraft.js'
+import { normalizeDigitInput, blockNonDigitKeydown } from '../utils/dailyRotaDraft.js'
 
 function onNumericFormInput(field, event, max = Infinity) {
-  const clean = sanitizeDigits(event?.target?.value)
+  let clean = normalizeDigitInput(event?.target?.value)
+  if (clean !== '' && Number(clean) > max) {
+    clean = String(max)
+  }
   if (event?.target && event.target.value !== clean) {
     event.target.value = clean
   }
-  const num = clean === '' ? 0 : Math.min(max, Number(clean))
-  form.value[field] = num
-  if (event?.target && clean !== '' && Number(clean) > max) {
-    event.target.value = String(num)
-  }
+  form.value[field] = clean
 }
 
 const props = defineProps({
@@ -27,12 +26,12 @@ const emit = defineEmits(['close', 'import-blocks'])
 
 function defaultsForProfile(pid) {
   return {
-    sinif: pid === 'grade3' ? 3 : 7,
+    sinif: pid === 'grade3' ? '3' : '7',
     mod: pid === 'grade3' ? 'ilkokul' : 'lgs',
     kursSaatleri: pid === 'grade3' ? 'Yok' : 'Salı 17:00-19:00, Çarşamba 16:00-18:00',
     sporSaatleri: pid === 'grade3' ? 'Pzt/Çar/Cum 16:00-18:00 Judo' : 'Yok',
     uykuSaati: pid === 'grade3' ? '21:15' : '22:30',
-    gunlukSoruHedefi: pid === 'grade3' ? 25 : 90,
+    gunlukSoruHedefi: pid === 'grade3' ? '25' : '90',
     kitapSayfaHedefi: pid === 'grade3' ? 15 : 30,
     ekNotlar: 'Pazartesi-Perşembe sıfır eğlence ekranı. Akşam yemeği 18:30 (Salı 19:00).',
   }
@@ -52,7 +51,13 @@ const copied = ref(false)
 const edgeLoading = ref(false)
 const edgeError = ref('')
 
-const generatedPrompt = computed(() => buildAiSchedulePrompt(form.value))
+const generatedPrompt = computed(() =>
+  buildAiSchedulePrompt({
+    ...form.value,
+    sinif: Math.max(1, Math.min(12, Math.floor(Number(form.value.sinif) || (props.profileId === 'grade3' ? 3 : 7)))),
+    gunlukSoruHedefi: Math.max(0, Math.floor(Number(form.value.gunlukSoruHedefi) || 0)),
+  })
+)
 const validation = computed(() =>
   rawJson.value.trim() ? parseAndValidateAiSchedule(rawJson.value) : null
 )

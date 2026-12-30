@@ -4,7 +4,7 @@ import { useAppState } from '../composables/useAppState.js'
 import { useWakeLock } from '../composables/useWakeLock.js'
 import { useAudioAlerts } from '../composables/useAudioAlerts.js'
 import { DAY_NAMES, COMMON_RULES } from '../data/seedSchedule.js'
-import { applyLittleOneBuffer, resolveActiveBlock } from '../utils/timeEngine.js'
+import { applyLittleOneBuffer, resolveActiveBlock, shiftTimeStringByBuffer } from '../utils/timeEngine.js'
 import { findReferenceBlockIndex, evaluateBlockAccess, isParentOnlyApprovalBlock, PENALTY_RULES } from '../utils/disciplineEngine.js'
 import { getEndOfDayWindowState, END_OF_DAY_TIMES } from '../utils/endOfDayLogic.js'
 import { buildEndOfDayEntryFromDraft } from '../utils/dailyRotaDraft.js'
@@ -90,7 +90,14 @@ const isNoScreenDay = computed(() => COMMON_RULES.noScreenDays.includes(dayIndex
 const alarmConfig = computed(() => state.morningAlarms?.[props.profileId] || { gunler: {} })
 const todayGunNo = computed(() => jsDayToGunNo(dayIndex.value))
 const todayAlarm = computed(() => getDayAlarmSetting(alarmConfig.value, todayGunNo.value))
+const activeBufferMinutes = computed(() =>
+  state.bufferEnabled ? Math.max(1, Number(state.bufferMinutes) || 20) : 0
+)
 const bedtimeStr = computed(() => state.bedtimes?.[props.profileId] || (props.profileId === 'grade3' ? '21:15' : '22:30'))
+const effectiveBedtimeStr = computed(() => shiftTimeStringByBuffer(bedtimeStr.value, activeBufferMinutes.value))
+const effectiveRotaStartStr = computed(() =>
+  shiftTimeStringByBuffer(END_OF_DAY_TIMES[props.profileId] || END_OF_DAY_TIMES.grade7, activeBufferMinutes.value)
+)
 const wakeTimeStr = computed(() => (todayAlarm.value?.aktif ? todayAlarm.value.saat : '09:00'))
 const isTatilMode = computed(() => state.donemModu === 'tatil')
 
@@ -134,7 +141,7 @@ const sleepScreenActive = computed(() =>
   !morningAlarmRinging.value &&
   isPitchBlackSleepTime({
     nowMinutes: nowMinutes.value,
-    bedtime: bedtimeStr.value,
+    bedtime: effectiveBedtimeStr.value,
     wakeTime: wakeTimeStr.value,
   })
 )
@@ -154,7 +161,7 @@ function handleSnooze() {
 
 const daySchedule = computed(() => getDayScheduleMeta(props.profileId, dayIndex.value))
 const adjustedBlocks = computed(() =>
-  applyLittleOneBuffer(daySchedule.value.blocks, state.bufferEnabled ? state.bufferMinutes : 0)
+  applyLittleOneBuffer(daySchedule.value.blocks, activeBufferMinutes.value)
 )
 const activeInfo = computed(() => resolveActiveBlock(adjustedBlocks.value, nowMinutes.value, nowSeconds.value))
 const dayLog = computed(() => getDayLog(props.profileId))
@@ -256,6 +263,7 @@ const endOfDayWindowState = computed(() =>
     profileId: props.profileId,
     bedtime: bedtimeStr.value,
     isSubmitted: isEndOfDaySubmitted.value,
+    bufferMinutes: activeBufferMinutes.value,
   })
 )
 const isEndOfDayForced = computed(() => endOfDayWindowState.value === 'forced')
@@ -436,7 +444,7 @@ function testChime() {
       :clock-label="formattedHHMM"
       :date-label="nightDateLabel"
       :day-label="nightDayLabel"
-      :bedtime="bedtimeStr"
+      :bedtime="effectiveBedtimeStr"
       :wake-time="wakeTimeStr"
     />
 
@@ -650,7 +658,7 @@ function testChime() {
         <div>
           <p class="text-sm font-bold">⏰ Süre dolmuş — veri girilmedi (-{{ penaltyRule.missedRota }} {{ penaltyRule.unit }})</p>
           <p class="text-xs opacity-90">
-            Gün sonu ROTA penceresi ({{ END_OF_DAY_TIMES[profileId] }}–{{ bedtimeStr }}) sona erdi ve bugünün verisi kaydedilmedi.
+            Gün sonu ROTA penceresi ({{ effectiveRotaStartStr }}–{{ effectiveBedtimeStr }}) sona erdi ve bugünün verisi kaydedilmedi.
           </p>
         </div>
       </div>
@@ -695,7 +703,8 @@ function testChime() {
         :theme="effectiveTheme"
         :is-quiet="quietModeActive"
         :forced="isEndOfDayForced"
-        :deadline-label="bedtimeStr"
+        :start-label="effectiveRotaStartStr"
+        :deadline-label="effectiveBedtimeStr"
         @save="handleSaveEndOfDay"
         @close="!isEndOfDayForced && (showEndOfDay = false)"
       />
@@ -749,7 +758,8 @@ function testChime() {
           <UpcomingAlarmsCard
             :profile-id="props.profileId"
             :wake-time="wakeTimeStr"
-            :bedtime="bedtimeStr"
+            :bedtime="effectiveBedtimeStr"
+            :rota-time="effectiveRotaStartStr"
             :blocks="adjustedBlocks"
             :now-minutes="nowMinutes"
             :sound-enabled="state.soundEnabled"

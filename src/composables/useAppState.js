@@ -75,6 +75,8 @@ let tickerId = null
 let heartbeatId = null
 let unsubscribeRealtime = null
 let realtimeStarted = false
+let lastBufferMutationAt = 0
+let bufferPushInFlight = false
 
 /**
  * 60 saniyelik Realtime Heartbeat:
@@ -93,6 +95,7 @@ function startHeartbeat() {
     }
     isOnline.value = true
     await silentFlushQueue()
+    const snapshotStartedAt = Date.now()
     try {
       const snapshot = await fetchFamilySnapshot(configuredFamilyId, getDateKey(nowRef.value))
       if (!snapshot) return
@@ -104,9 +107,14 @@ function startHeartbeat() {
         applyProfileRowToLocal(p, key)
       })
       if (snapshot.aileDurum) {
-        const tampon = Number(snapshot.aileDurum.tampon_dk || 0)
-        state.bufferEnabled = tampon > 0
-        if (tampon > 0) state.bufferMinutes = tampon
+        const canApplyServerBuffer = !bufferPushInFlight
+          && snapshotStartedAt > lastBufferMutationAt
+          && (Date.now() - lastBufferMutationAt) > 5000
+        if (canApplyServerBuffer) {
+          const tampon = Number(snapshot.aileDurum.tampon_dk || 0)
+          state.bufferEnabled = tampon > 0
+          if (tampon > 0) state.bufferMinutes = tampon
+        }
         if (snapshot.aileDurum.donem_modu) {
           state.donemModu = snapshot.aileDurum.donem_modu
         }
@@ -369,7 +377,7 @@ async function initSupabaseSync(force = false) {
     },
     onAileDurum(payload) {
       const row = payload?.new
-      if (!row) return
+      if (!row || bufferPushInFlight) return
       const tampon = Number(row.tampon_dk || 0)
       state.bufferEnabled = tampon > 0
       if (tampon > 0) state.bufferMinutes = tampon
@@ -451,13 +459,16 @@ export function useAppState() {
   }
 
   async function toggleBuffer() {
+    const shiftMinutes = Math.max(1, Number(state.bufferMinutes) || 20)
+    state.bufferMinutes = shiftMinutes
     state.bufferEnabled = !state.bufferEnabled
+    lastBufferMutationAt = Date.now()
     if (state.bufferEnabled) {
       ensureDayLog('grade7').bufferUsed = true
       ensureDayLog('grade3').bufferUsed = true
     }
     if (isSupabaseConfigured && configuredFamilyId) {
-      const tamponDk = state.bufferEnabled ? state.bufferMinutes : 0
+      const tamponDk = state.bufferEnabled ? shiftMinutes : 0
       if (!isOnline.value) {
         enqueueOfflineAction({
           type: 'buffer_state',
@@ -466,8 +477,10 @@ export function useAppState() {
         pendingQueueCount.value = loadOfflineQueue().length
         return
       }
+      bufferPushInFlight = true
       try {
         await pushBufferState(configuredFamilyId, tamponDk, todayKey.value)
+        lastBufferMutationAt = Date.now()
         lastSyncAt.value = new Date().toISOString()
       } catch (err) {
         enqueueOfflineAction({
@@ -476,6 +489,8 @@ export function useAppState() {
         })
         pendingQueueCount.value = loadOfflineQueue().length
         lastSyncError.value = err?.message || 'Tampon Supabase’e yazılamadı.'
+      } finally {
+        bufferPushInFlight = false
       }
     }
   }

@@ -5,6 +5,7 @@ import {
   buildEndOfDayEntryFromDraft,
   getDraftTotalQuestions,
   sanitizeDigits,
+  normalizeDigitInput,
   blockNonDigitKeydown,
 } from '../src/utils/dailyRotaDraft.js'
 
@@ -72,11 +73,22 @@ describe('Gün İçi Parçalı ROTA Veri Girişi', () => {
     expect(sanitizeDigits(null)).toBe('')
   })
 
-  it('blockNonDigitKeydown harfleri engeller, rakamları ve kontrol tuşlarını serbest bırakır', () => {
+  it('normalizeDigitInput boş bırakmaya izin verir ve baştaki gereksiz sıfırları temizler', () => {
+    expect(normalizeDigitInput('')).toBe('')
+    expect(normalizeDigitInput('0')).toBe('0')
+    expect(normalizeDigitInput('00')).toBe('0')
+    expect(normalizeDigitInput('05')).toBe('5')
+    expect(normalizeDigitInput('25')).toBe('25')
+    expect(normalizeDigitInput('02a5')).toBe('25')
+    expect(normalizeDigitInput('abc')).toBe('')
+  })
+
+  it('blockNonDigitKeydown harfleri engeller, rakamları, IME ve kontrol tuşlarını serbest bırakır', () => {
     const makeEvent = (key, extras = {}) => {
       let prevented = false
       return {
         key,
+        isComposing: false,
         ctrlKey: false,
         metaKey: false,
         altKey: false,
@@ -105,5 +117,9 @@ describe('Gün İçi Parçalı ROTA Veri Girişi', () => {
     const copy = makeEvent('c', { ctrlKey: true })
     blockNonDigitKeydown(copy)
     expect(copy.wasPrevented()).toBe(false)
+
+    const composing = makeEvent('a', { isComposing: true })
+    blockNonDigitKeydown(composing)
+    expect(composing.wasPrevented()).toBe(false)
   })
 })

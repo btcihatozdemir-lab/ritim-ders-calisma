@@ -52,6 +52,11 @@ describe('Gün Sonu Net Hesaplaması ve Konu Tekrarı Uyarıları', () => {
     expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 10, profileId: 'grade7', bedtime: '22:30', isSubmitted: false })).toBe('forced')
     expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 30, profileId: 'grade7', bedtime: '22:30', isSubmitted: false })).toBe('expired')
     expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 35, profileId: 'grade7', bedtime: '22:30', isSubmitted: true })).toBe('submitted')
+
+    // +20 dk tampon açıkken ROTA penceresi 22:25–22:50'ye kayar
+    expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 10, profileId: 'grade7', bedtime: '22:30', isSubmitted: false, bufferMinutes: 20 })).toBe('before')
+    expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 30, profileId: 'grade7', bedtime: '22:30', isSubmitted: false, bufferMinutes: 20 })).toBe('forced')
+    expect(getEndOfDayWindowState({ nowMinutes: 22 * 60 + 50, profileId: 'grade7', bedtime: '22:30', isSubmitted: false, bufferMinutes: 20 })).toBe('expired')
   })
 
   it('tamamen boş gün sonu gönderimini engeller, en az 1 anlamlı veri varsa izin verir', () => {

@@ -665,14 +665,17 @@ Deno.serve(async (req) => {
       const { tamponDk = 0, dateKey = new Date().toISOString().slice(0, 10) } = payload
       const { error } = await admin
         .from('aile_durum')
-        .upsert({
-          aile_id: aileId,
-          tampon_dk: Math.max(0, Math.min(60, Number(tamponDk) || 0)),
-          tampon_tarih: dateKey,
-          sessiz_bas: '20:00',
-          sessiz_bit: '20:30',
-          guncellendi_at: new Date().toISOString(),
-        })
+        .upsert(
+          {
+            aile_id: aileId,
+            tampon_dk: Math.max(0, Math.min(60, Number(tamponDk) || 0)),
+            tampon_tarih: dateKey,
+            sessiz_bas: '20:00',
+            sessiz_bit: '20:30',
+            guncellendi_at: new Date().toISOString(),
+          },
+          { onConflict: 'aile_id' }
+        )
       if (error) return json({ ok: false, error: error.message }, 500)
       return json({ ok: true })
     }

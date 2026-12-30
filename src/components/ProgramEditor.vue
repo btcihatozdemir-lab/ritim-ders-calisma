@@ -1,19 +1,18 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { DAY_ORDER, DAY_SHORT_NAMES, DAY_NAMES } from '../data/seedSchedule.js'
-import { sanitizeDigits, blockNonDigitKeydown } from '../utils/dailyRotaDraft.js'
+import { normalizeDigitInput, blockNonDigitKeydown } from '../utils/dailyRotaDraft.js'
 import Icons from './Icons.vue'
 
 function onTargetQuestionsInput(event) {
-  const clean = sanitizeDigits(event?.target?.value)
+  let clean = normalizeDigitInput(event?.target?.value)
+  if (clean !== '' && Number(clean) > 500) {
+    clean = '500'
+  }
   if (event?.target && event.target.value !== clean) {
     event.target.value = clean
   }
-  const num = clean === '' ? 0 : Math.min(500, Number(clean))
-  form.value.targetQuestions = num
-  if (event?.target && clean !== '' && Number(clean) > 500) {
-    event.target.value = String(num)
-  }
+  form.value.targetQuestions = clean
 }
 
 const props = defineProps({
@@ -41,7 +40,7 @@ const form = ref({
   end: '17:40',
   category: 'questions',
   title: '',
-  targetQuestions: 20,
+  targetQuestions: '20',
 })
 
 const blocks = computed(() => props.getDayBlocks(props.selectedProfile, selectedDay.value))
@@ -59,12 +58,13 @@ function showMsg(msg) {
 
 function startEdit(block) {
   editingId.value = block.id
+  const tq = Number(block.targetQuestions || 0)
   form.value = {
     start: block.start,
     end: block.end,
     category: block.isQuiet ? 'quiet' : (block.category || 'questions'),
     title: block.title,
-    targetQuestions: Number(block.targetQuestions || 0),
+    targetQuestions: tq > 0 ? String(tq) : '',
   }
 }
 
@@ -75,7 +75,7 @@ function cancelEdit() {
     end: '17:40',
     category: 'questions',
     title: '',
-    targetQuestions: 20,
+    targetQuestions: '20',
   }
 }
 
@@ -83,11 +83,15 @@ async function submitBlock() {
   if (!form.value.title.trim()) return
   busy.value = true
   try {
+    const payload = {
+      ...form.value,
+      targetQuestions: Math.max(0, Math.min(500, Math.floor(Number(form.value.targetQuestions) || 0))),
+    }
     if (editingId.value) {
-      await emit('edit-block', props.selectedProfile, selectedDay.value, editingId.value, { ...form.value })
+      await emit('edit-block', props.selectedProfile, selectedDay.value, editingId.value, payload)
       showMsg('Blok güncellendi.')
     } else {
-      await emit('add-block', props.selectedProfile, selectedDay.value, { ...form.value })
+      await emit('add-block', props.selectedProfile, selectedDay.value, payload)
       showMsg('Yeni blok eklendi.')
     }
     cancelEdit()
@@ -283,6 +287,7 @@ async function onLoadSeed() {
             inputmode="numeric"
             pattern="[0-9]*"
             autocomplete="off"
+            placeholder="0"
             @keydown="blockNonDigitKeydown"
             @input="onTargetQuestionsInput($event)"
             class="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white tabular-nums"

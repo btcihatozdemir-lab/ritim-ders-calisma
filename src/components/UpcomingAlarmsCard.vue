@@ -7,6 +7,7 @@ const props = defineProps({
   profileId: { type: String, required: true },
   wakeTime: { type: String, default: '08:00' },
   bedtime: { type: String, default: '22:30' },
+  rotaTime: { type: String, default: '' },
   blocks: { type: Array, default: () => [] },
   nowMinutes: { type: Number, default: 0 },
   soundEnabled: { type: Boolean, default: true },
@@ -34,7 +35,7 @@ const alarms = computed(() => {
   list.push(
     { time: '19:58', icon: '🤫', title: 'Sessizlik Uyarısı (2 dk kala)', silent: false },
     { time: '20:00', icon: '🌙', title: 'Tam Sessizlik Başlar (Alarmlar Susar)', silent: true },
-    { time: END_OF_DAY_TIMES[props.profileId] || '22:05', icon: '📊', title: 'ROTA Gün Sonu Özeti', silent: false },
+    { time: props.rotaTime || END_OF_DAY_TIMES[props.profileId] || '22:05', icon: '📊', title: 'ROTA Gün Sonu Özeti', silent: false },
     { time: props.bedtime, icon: '🛌', title: 'Uyku Modu / Gece Lambası', silent: true },
   )
 
